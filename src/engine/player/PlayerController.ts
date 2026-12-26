@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { AREA_STAFF_ROLES, CITY_PALETTE, ZoneId } from '@/data/cities/city1-brew-city';
+import { NewBusinessProductId } from '@/data/businesses/four-new-businesses';
 import { CityBuilder } from '@/engine/city/CityBuilder';
 import { AISystem, CounterProductId, CounterZone } from '@/engine/ai/AISystem';
+import { InteractiveBusinessEngine } from '@/engine/ai/InteractiveBusinessEngine';
 import {
   computePlayerStats,
   DEFAULT_UPGRADES,
@@ -25,7 +27,13 @@ const PRODUCTS: Record<BrewProductId, ProductSpec> = {
 };
 
 interface StackedItem {
-  product: ProductSpec;
+  kind: 'cafe' | 'biz';
+  cafeProductId?: BrewProductId;
+  businessId?: string;
+  bizProductId?: NewBusinessProductId;
+  name: string;
+  price: number;
+  stackHeight: number;
   mesh: THREE.Group;
   pop: number;
 }
@@ -35,8 +43,11 @@ interface FlyingDrop {
   start: THREE.Vector3;
   end: THREE.Vector3;
   t: number;
-  counter: CounterZone;
-  productId: BrewProductId;
+  targetKind: 'cafe' | 'biz';
+  counter?: CounterZone;
+  cafeProductId?: BrewProductId;
+  businessId?: string;
+  bizProductId?: NewBusinessProductId;
   price: number;
 }
 
@@ -92,6 +103,7 @@ export class PlayerController {
   private readonly city: CityBuilder;
   private readonly callbacks: PlayerCallbacks;
   private ai?: AISystem;
+  private biz?: InteractiveBusinessEngine;
   private effects?: EffectsManager;
 
   private readonly leftLeg: THREE.Mesh;
@@ -150,8 +162,24 @@ export class PlayerController {
     this.ai = ai;
   }
 
+  public attachBusinesses(biz: InteractiveBusinessEngine) {
+    this.biz = biz;
+  }
+
   public attachEffects(effects: EffectsManager) {
     this.effects = effects;
+  }
+
+  public teleportTo(x: number, z: number) {
+    this.root.position.set(
+      THREE.MathUtils.clamp(x, -90, 90),
+      0,
+      THREE.MathUtils.clamp(z, -170, 95)
+    );
+    this.velocity.set(0, 0, 0);
+    this.prevVelocity.set(0, 0, 0);
+    this.sway.set(0, 0);
+    this.swayVel.set(0, 0);
   }
 
   public setFameMultiplier(mult: number) {
@@ -366,7 +394,7 @@ export class PlayerController {
     });
   }
 
-  private createProductMesh(product: ProductSpec): THREE.Group {
+  private createCafeProductMesh(product: ProductSpec): THREE.Group {
     if (this.ai) return this.ai.createProductProp(product.id);
     const g = new THREE.Group();
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.3, 8), this.city.mats.warmCream);
@@ -375,29 +403,77 @@ export class PlayerController {
     return g;
   }
 
-  private addCupToStack(product: ProductSpec) {
+  private addCafeItemToStack(product: ProductSpec) {
     if (this.stack.length >= this.maxStack) return;
-    const mesh = this.createProductMesh(product);
+    const mesh = this.createCafeProductMesh(product);
     mesh.scale.set(0.1, 0.1, 0.1);
     this.stackAnchor.add(mesh);
-    this.stack.push({ product, mesh, pop: 0.01 });
+    this.stack.push({
+      kind: 'cafe',
+      cafeProductId: product.id,
+      name: product.name,
+      price: product.price,
+      stackHeight: 0.33,
+      mesh,
+      pop: 0.01,
+    });
 
     audio.playBrewPop(this.stack.length);
-
-    if (this.stack.length === this.maxStack) {
-      this.setHint('Tray full! Stack items onto the Serving Counter.');
-    } else {
-      this.setHint(`Carrying ${this.stack.length}/${this.maxStack} ${product.name} — stock the Counter!`);
-    }
+    this.setHint(
+      this.stack.length === this.maxStack
+        ? 'Tray full! Stack items onto the Serving Counter.'
+        : `Carrying ${this.stack.length}/${this.maxStack} ${product.name} — stock the Counter!`
+    );
     this.emitHud();
   }
 
-  private dropTopItemOntoCounter(counter: CounterZone) {
-    if (!this.ai || this.stack.length === 0) return;
-    const topItem = this.stack[this.stack.length - 1];
-    if (!this.ai.hasCounterSpace(counter, topItem.product.id)) return;
+  private addBizItemToStack(
+    businessId: string,
+    productId: NewBusinessProductId,
+    name: string,
+    price: number,
+    stackHeight: number
+  ) {
+    if (!this.biz || this.stack.length >= this.maxStack) return;
+    const mesh = this.biz.createProductProp(productId);
+    mesh.scale.set(0.1, 0.1, 0.1);
+    this.stackAnchor.add(mesh);
+    this.stack.push({
+      kind: 'biz',
+      businessId,
+      bizProductId: productId,
+      name,
+      price,
+      stackHeight,
+      mesh,
+      pop: 0.01,
+    });
 
-    const item = this.stack.pop()!;
+    audio.playBrewPop(this.stack.length);
+    this.setHint(
+      this.stack.length === this.maxStack
+        ? `Tray full! Carry ${name} to the Display Counter.`
+        : `Carrying ${this.stack.length}/${this.maxStack} ${name} — place on Counter!`
+    );
+    this.emitHud();
+  }
+
+  private dropMatchingCafeItemOntoCounter(counter: CounterZone) {
+    if (!this.ai || this.stack.length === 0) return;
+
+    // Find top-most cafe item in hand that fits on this counter
+    let matchIdx = -1;
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const it = this.stack[i];
+      if (it.kind === 'cafe' && it.cafeProductId && this.ai.hasCounterSpace(counter, it.cafeProductId)) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx === -1) return;
+
+    const [item] = this.stack.splice(matchIdx, 1);
+    const prodId = item.cafeProductId!;
     audio.playServeSwoosh();
 
     const startWorld = new THREE.Vector3();
@@ -412,11 +488,12 @@ export class PlayerController {
     this.flyingDrops.push({
       mesh: item.mesh,
       start: startWorld,
-      end: this.ai.getNextCounterDropPos(counter, item.product.id),
+      end: this.ai.getNextCounterDropPos(counter, prodId),
       t: 0,
+      targetKind: 'cafe',
       counter,
-      productId: item.product.id,
-      price: item.product.price,
+      cafeProductId: prodId,
+      price: item.price,
     });
 
     if (this.stack.length === 0) {
@@ -425,11 +502,59 @@ export class PlayerController {
     this.emitHud();
   }
 
+  private dropMatchingBizItemOntoCounter(businessId: string) {
+    if (!this.biz || this.stack.length === 0) return;
+
+    let matchIdx = -1;
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const it = this.stack[i];
+      if (
+        it.kind === 'biz' &&
+        it.businessId === businessId &&
+        it.bizProductId &&
+        this.biz.hasCounterSpace(businessId, it.bizProductId)
+      ) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx === -1) return;
+
+    const [item] = this.stack.splice(matchIdx, 1);
+    const prodId = item.bizProductId!;
+    audio.playServeSwoosh();
+
+    const startWorld = new THREE.Vector3();
+    item.mesh.getWorldPosition(startWorld);
+    this.stackAnchor.remove(item.mesh);
+
+    item.mesh.position.copy(startWorld);
+    item.mesh.rotation.set(0, 0, 0);
+    item.mesh.scale.set(1, 1, 1);
+    this.city.scene.add(item.mesh);
+
+    this.flyingDrops.push({
+      mesh: item.mesh,
+      start: startWorld,
+      end: this.biz.getNextCounterDropPos(businessId, prodId),
+      t: 0,
+      targetKind: 'biz',
+      businessId,
+      bizProductId: prodId,
+      price: item.price,
+    });
+
+    if (this.stack.length === 0) {
+      this.setHint('Stocked on counter! Serve customers or collect Cash.');
+    }
+    this.emitHud();
+  }
+
   public spawnCashBill(dropOrigin: THREE.Vector3, value: number) {
     const idx = this.cashBills.length;
     const col = idx % 3;
     const row = Math.floor(idx / 3) % 3;
-    const layer = Math.floor(idx / 9);
+    const layer = Math.floor(idx / 9) % 10;
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.28), this.city.mats.cashGreen);
     mesh.position.set(
@@ -448,7 +573,6 @@ export class PlayerController {
     const normX = mag > 1 ? inputX / mag : inputX;
     const normZ = mag > 1 ? inputZ / mag : inputZ;
 
-    // Realistic, controllable walk & Scooter physics (1.55x on scooter)
     const effectiveSpeed = this.scooterActive ? this.moveSpeed * 1.55 : this.moveSpeed;
 
     this.prevVelocity.copy(this.velocity);
@@ -464,9 +588,9 @@ export class PlayerController {
       this.velocity.set(0, 0, 0);
     }
 
-    // Expanded bounds covering North Waterfront (-170) AND Front/Southside Plaza (+62)
-    this.root.position.x = THREE.MathUtils.clamp(this.root.position.x + this.velocity.x * step, -82, 82);
-    this.root.position.z = THREE.MathUtils.clamp(this.root.position.z + this.velocity.z * step, -170, 62);
+    // Expanded bounds covering North Waterfront (-170) to South Hospital/Mega Mall (+95)
+    this.root.position.x = THREE.MathUtils.clamp(this.root.position.x + this.velocity.x * step, -90, 90);
+    this.root.position.z = THREE.MathUtils.clamp(this.root.position.z + this.velocity.z * step, -170, 95);
     this.resolveSolidCollisions();
 
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -570,6 +694,7 @@ export class PlayerController {
         ? 0
         : Math.sin(this.walkCycle) * Math.min(1, Math.hypot(this.velocity.x, this.velocity.z) / this.moveSpeed);
 
+    let yAcc = 0;
     this.stack.forEach((item, i) => {
       if (item.pop < 1) {
         item.pop = Math.min(1, item.pop + dt * 6);
@@ -580,11 +705,12 @@ export class PlayerController {
       const curve = Math.pow(Math.min(i, 12), 1.22);
       item.mesh.position.set(
         this.sway.x * curve * 0.04 + walkBob * Math.min(i, 10) * 0.01,
-        i * 0.33,
+        yAcc,
         this.sway.y * curve * 0.04
       );
       item.mesh.rotation.z = -this.sway.x * Math.min(i, 10) * 0.038;
       item.mesh.rotation.x = this.sway.y * Math.min(i, 10) * 0.038;
+      yAcc += item.stackHeight;
     });
   }
 
@@ -592,6 +718,7 @@ export class PlayerController {
     const px = this.root.position.x;
     const pz = this.root.position.z;
 
+    // 1. Cafe & Tea Cart Pickup Stations
     let activeBrewProduct: BrewProductId | null = null;
     if (Math.hypot(px - -4.0, pz - 3.9) < 2.2 || Math.hypot(px - -4.0, pz - 2.0) < 2.8) {
       activeBrewProduct = 'hot_tea';
@@ -607,32 +734,46 @@ export class PlayerController {
       activeBrewProduct = 'pastry';
     }
 
-    if (activeBrewProduct && this.stack.length < this.maxStack) {
+    // 2. New 4 Interactive Businesses Pickup Stations (Timber, Lodge, Hospital, Mega Mall)
+    const bizPickup = !activeBrewProduct ? this.biz?.findNearbyPickupStation(px, pz) ?? null : null;
+
+    if ((activeBrewProduct || bizPickup) && this.stack.length < this.maxStack) {
       this.brewTimer += dt;
       if (this.brewTimer >= this.brewInterval) {
         this.brewTimer = 0;
-        this.addCupToStack(PRODUCTS[activeBrewProduct]);
+        if (activeBrewProduct) {
+          this.addCafeItemToStack(PRODUCTS[activeBrewProduct]);
+        } else if (bizPickup) {
+          this.addBizItemToStack(
+            bizPickup.businessId,
+            bizPickup.station.productId,
+            bizPickup.station.name,
+            bizPickup.station.price,
+            bizPickup.station.stackHeight
+          );
+        }
       }
     } else {
       this.brewTimer = Math.min(this.brewTimer, this.brewInterval * 0.4);
     }
 
+    // 3. Cafe Serving Counters (Zone 1 & Zone 2)
     const atZ1Counter = Math.hypot(px - 0, pz - 4.5) < 2.3;
     const atZ2Counter =
       Boolean(this.city.entities.get('z2_cafe_shell')?.unlocked) &&
       Math.hypot(px - -5.5, pz - -11.0) < 3.6;
 
+    // 4. New 4 Businesses Serving Counters
+    const nearbyBizCounter = !atZ1Counter && !atZ2Counter ? this.biz?.findNearbyCounter(px, pz) ?? null : null;
+
     if (atZ1Counter || atZ2Counter) {
       const counter: CounterZone = atZ2Counter ? 'z2' : 'z1';
 
       if (this.stack.length > 0 && this.ai) {
-        const topProd = this.stack[this.stack.length - 1].product.id;
-        if (this.ai.hasCounterSpace(counter, topProd)) {
-          this.depositTimer += dt;
-          if (this.depositTimer >= 0.16) {
-            this.depositTimer = 0;
-            this.dropTopItemOntoCounter(counter);
-          }
+        this.depositTimer += dt;
+        if (this.depositTimer >= 0.16) {
+          this.depositTimer = 0;
+          this.dropMatchingCafeItemOntoCounter(counter);
         }
       } else {
         this.depositTimer = 0;
@@ -659,11 +800,44 @@ export class PlayerController {
           }
         }
       }
+    } else if (nearbyBizCounter && this.biz) {
+      if (this.stack.length > 0) {
+        this.depositTimer += dt;
+        if (this.depositTimer >= 0.16) {
+          this.depositTimer = 0;
+          this.dropMatchingBizItemOntoCounter(nearbyBizCounter.id);
+        }
+      } else {
+        this.depositTimer = 0;
+      }
+
+      if (this.biz.getCounterStockCount(nearbyBizCounter.id) > 0) {
+        this.serveTimer += dt;
+        if (this.serveTimer >= 0.28) {
+          this.serveTimer = 0;
+          const served = this.biz.serveFromCounterStock(nearbyBizCounter.id);
+          if (served) {
+            audio.playServeSwoosh();
+            const boostedPayout = Math.max(1, Math.round(served.payout * this.getEffectiveCashMultiplier()));
+            this.spawnCashBill(served.cashPos, boostedPayout);
+            if (served.isVip) {
+              this.effects?.spawnTextPopup(
+                served.targetPos.clone().add(new THREE.Vector3(0, 1.5, 0)),
+                'VIP 2.5X!',
+                '#FEF08A',
+                '#92400E',
+                1.2
+              );
+            }
+          }
+        }
+      }
     } else {
       this.depositTimer = 0;
       this.serveTimer = 0;
     }
 
+    // 5. Table Cleaning & Trash Bin
     if (this.ai && this.ai.tryCleanNearbyTable(this.root.position, dt)) {
       audio.playCleanPop();
       this.effects?.spawnTextPopup(
@@ -696,7 +870,11 @@ export class PlayerController {
 
       if (fd.t >= 1) {
         this.city.scene.remove(fd.mesh);
-        this.ai?.placeItemOnCounter(fd.counter, fd.productId, fd.price);
+        if (fd.targetKind === 'cafe' && fd.counter && fd.cafeProductId) {
+          this.ai?.placeItemOnCounter(fd.counter, fd.cafeProductId, fd.price);
+        } else if (fd.targetKind === 'biz' && fd.businessId && fd.bizProductId) {
+          this.biz?.placeItemOnCounter(fd.businessId, fd.bizProductId);
+        }
         this.flyingDrops.splice(i, 1);
       }
     }
@@ -705,7 +883,7 @@ export class PlayerController {
   private updateCashMagnet(dt: number) {
     let collectedSum = 0;
     const playerPos = this.root.position;
-    const magnetRange = this.scooterActive ? 3.5 : 2.5;
+    const magnetRange = this.scooterActive ? 3.5 : 2.6;
 
     for (let i = this.cashBills.length - 1; i >= 0; i--) {
       const bill = this.cashBills[i];
@@ -740,7 +918,6 @@ export class PlayerController {
     }
   }
 
-  // Detects when player walks near any unlocked building that has its own hireable staff
   private handleNearbyStaffSite(dt: number) {
     this.siteCheckTimer += dt;
     if (this.siteCheckTimer < 0.2) return;
@@ -813,7 +990,7 @@ export class PlayerController {
               }
 
               this.callbacks.onEntityUnlocked(ent.id);
-              this.setHint(`${ent.config.label} unlocked! Hire staff here to reach 100% output.`);
+              this.setHint(`${ent.config.label} unlocked! Walk inside to serve or hire staff.`);
               nearestPad = null;
               this.emitHud();
               continue;
