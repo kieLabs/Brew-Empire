@@ -25,7 +25,6 @@ export default function VirtualJoystick({ inputRef, visible = true }: VirtualJoy
     inputRef.current.z = 0;
   }, [inputRef]);
 
-  // Immediately stop hero if modal opens, map switches, or tab loses focus
   useEffect(() => {
     if (!visible) {
       forceReset();
@@ -79,7 +78,7 @@ export default function VirtualJoystick({ inputRef, visible = true }: VirtualJoy
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore capture errors on synthetic events
+      // Ignore synthetic event capture errors
     }
     pointerIdRef.current = e.pointerId;
 
@@ -93,7 +92,6 @@ export default function VirtualJoystick({ inputRef, visible = true }: VirtualJoy
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
-    // If mouse button was released outside viewport, stop immediately
     if (e.pointerType === 'mouse' && e.buttons === 0) {
       forceReset();
       return;
@@ -118,8 +116,8 @@ export default function VirtualJoystick({ inputRef, visible = true }: VirtualJoy
     >
       {origin && (
         <div
-          style={{ left: origin.x - 52, top: origin.y - 52 }}
-          className="pointer-events-none fixed flex h-26 w-26 items-center justify-center rounded-full border-2 border-white/55 bg-slate-900/30 shadow-xl backdrop-blur-[2px]"
+          style={{ left: origin.x - 56, top: origin.y - 56 }}
+          className="pointer-events-none fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/55 bg-slate-900/30 shadow-xl backdrop-blur-[2px]"
         >
           <div className="h-14 w-14 rounded-full border border-dashed border-white/30" />
           <div
