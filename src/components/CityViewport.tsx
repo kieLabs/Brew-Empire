@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { ZONE_CAMERAS, ZoneId } from '@/data/cities/city1-brew-city';
+import { AREA_STAFF_ROLES, ZONE_CAMERAS, ZoneId } from '@/data/cities/city1-brew-city';
 import { CityBuilder, NextGoalInfo, TimeOfDayLabel } from '@/engine/city/CityBuilder';
 import { PlayerController, PlayerHudSnapshot } from '@/engine/player/PlayerController';
 import { AISystem, StaffHudSnapshot } from '@/engine/ai/AISystem';
@@ -13,6 +13,7 @@ import {
   formatMoney,
   getUpgradeCost,
   loadSave,
+  SCOOTER_COST,
   UPGRADE_LIST,
   UpgradeId,
   UpgradeLevels,
@@ -22,17 +23,18 @@ import {
   AreaStaffDef,
   calculateOfflineEarnings,
   clearExpansion,
+  computeManagedCityIncomePerSec,
   createDefaultExpansion,
   DAILY_MISSIONS,
   ExpansionDataV1,
   getAreaStaffCost,
   getFameMultiplier,
+  getHQAccountantCount,
   getTotalAreaStaffCount,
-  getTotalAreaStaffIncome,
+  hasZoneHRManager,
   loadExpansion,
   MissionDef,
   saveExpansion,
-  SCOOTER_COST,
 } from '@/engine/save/EmpireExpansionStore';
 import { audio } from '@/engine/audio/AudioManager';
 import { EffectsManager, RushHourSnapshot } from '@/engine/fx/EffectsManager';
@@ -43,6 +45,14 @@ import MissionsModal from '@/components/MissionsModal';
 import MiniMap, { MiniMapSnapshot } from '@/components/MiniMap';
 
 type CameraMode = 'play' | 'map';
+type CameraAngleId = 'low' | 'iso' | 'high';
+
+const CAMERA_ANGLES: Record<CameraAngleId, { label: string; height: number; dist: number }> = {
+  low: { label: 'Low', height: 13.5, dist: 19.5 },
+  iso: { label: 'Iso', height: 20.0, dist: 18.0 },
+  high: { label: 'High', height: 29.0, dist: 15.5 },
+};
+const ANGLE_ORDER: CameraAngleId[] = ['iso', 'low', 'high'];
 
 export default function CityViewport() {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -54,10 +64,12 @@ export default function CityViewport() {
   const joystickRef = useRef({ x: 0, z: 0 });
   const modeRef = useRef<CameraMode>('play');
   const dayPhaseRef = useRef<TimeOfDayLabel>('Day');
+  const angleRef = useRef<CameraAngleId>('iso');
   const hrAutoOpenedRef = useRef(false);
   const hqAutoOpenedRef = useRef(false);
   const upgradesRef = useRef<UpgradeLevels>({ ...DEFAULT_UPGRADES });
   const expansionRef = useRef<ExpansionDataV1>(createDefaultExpansion());
+  const unlockedIdsRef = useRef<Set<string>>(new Set());
 
   const goalPanRef = useRef<{ active: boolean; target: THREE.Vector3; timer: number; zoom: number }>({
     active: false,
@@ -68,10 +80,15 @@ export default function CityViewport() {
 
   const camTargetRef = useRef(new THREE.Vector3(0, 0, 3.6));
   const desiredTargetRef = useRef(new THREE.Vector3(0, 0, 3.6));
-  const zoomRef = useRef(0.85);
-  const desiredZoomRef = useRef(0.85);
+  const zoomRef = useRef(0.95);
+  const desiredZoomRef = useRef(0.95);
+  const camHeightRef = useRef(CAMERA_ANGLES.iso.height);
+  const camDistRef = useRef(CAMERA_ANGLES.iso.dist);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(0.95);
 
   const [mode, setMode] = useState<CameraMode>('play');
+  const [cameraAngle, setCameraAngle] = useState<CameraAngleId>('iso');
   const [activeZone, setActiveZone] = useState<ZoneId>(1);
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -96,42 +113,51 @@ export default function CityViewport() {
     nextInSeconds: 45,
   });
   const [hud, setHud] = useState<PlayerHudSnapshot>({
-    cash: 50,
+    cash: 40,
     stackCount: 0,
-    maxStack: 6,
+    maxStack: 5,
     cashMultiplier: 1.0,
     scooterActive: false,
     hint: 'Drag anywhere on screen to brew Tea & stock the Counter!',
     activePad: null,
+    nearbySite: null,
   });
   const [staff, setStaff] = useState<StaffHudSnapshot>({
     servers: 0,
     areaWorkers: 0,
     cleaners: 0,
-    serverCost: 150,
-    cleanerCost: 120,
+    serverCost: 180,
+    cleanerCost: 140,
     hrDeskUnlocked: false,
     dirtyTables: 0,
     waitingCustomers: 0,
     z1CounterStock: 0,
     z2CounterStock: 0,
-    maxLaneStack: 8,
+    maxLaneStack: 6,
     nextServerRoleLabel: 'Cashier (Sells at Counter)',
   });
-  const [stats, setStats] = useState({ unlocked: 4, total: 35, percent: 11, passivePerSec: 0 });
+  const [stats, setStats] = useState({ unlocked: 4, total: 39, percent: 10, passivePerSec: 0 });
   const [banner, setBanner] = useState('BREW EMPIRE — DRAG ANYWHERE TO PLAY');
 
-  const updateExpansionState = useCallback((updater: (prev: ExpansionDataV1) => ExpansionDataV1) => {
-    const next = updater(expansionRef.current);
-    expansionRef.current = next;
-    setExpansion(next);
-    saveExpansion(next);
-
-    aiRef.current?.syncHiredAreaStaff(next.areaStaff);
-    playerRef.current?.setFameMultiplier(getFameMultiplier(next.prestigeLevel));
-    playerRef.current?.setExtraStaffPassive(getTotalAreaStaffIncome(next.areaStaff));
-    cityRef.current?.setCityTheme(next.activeCity);
+  const pushManagedIncome = useCallback((ids: Set<string>, exp: ExpansionDataV1) => {
+    const managed = computeManagedCityIncomePerSec(ids, exp.areaStaff);
+    playerRef.current?.setManagedIncomePerSec(managed.totalBasePerSec);
   }, []);
+
+  const updateExpansionState = useCallback(
+    (updater: (prev: ExpansionDataV1) => ExpansionDataV1) => {
+      const next = updater(expansionRef.current);
+      expansionRef.current = next;
+      setExpansion(next);
+      saveExpansion(next);
+
+      aiRef.current?.syncHiredAreaStaff(next.areaStaff);
+      playerRef.current?.setFameMultiplier(getFameMultiplier(next.prestigeLevel));
+      cityRef.current?.setCityTheme(next.activeCity);
+      pushManagedIncome(unlockedIdsRef.current, next);
+    },
+    [pushManagedIncome]
+  );
 
   const persistGame = useCallback(() => {
     const city = cityRef.current;
@@ -158,7 +184,7 @@ export default function CityViewport() {
       padPaid: player.getPadPaidRecord(),
       servers: aiSnap.servers,
       cleaners: aiSnap.cleaners,
-      hqAccountants: exp.areaStaff.z6_hq_accountant ?? 0,
+      hqAccountants: getHQAccountantCount(exp.areaStaff),
       areaStaffIds: hiredAreaIds,
       scooterUnlocked: exp.scooterOwned,
       prestigeLevel: exp.prestigeLevel,
@@ -193,7 +219,9 @@ export default function CityViewport() {
       city.entities.forEach((e) => {
         if (e.unlocked) ids.add(e.id);
       });
+      unlockedIdsRef.current = ids;
       setUnlockedSet(ids);
+      pushManagedIncome(ids, expansionRef.current);
 
       if (ow.unlocked > expansionRef.current.missionStats.buildingsUnlocked) {
         updateExpansionState((prev) => ({
@@ -204,7 +232,7 @@ export default function CityViewport() {
     }
     aiRef.current?.syncAreaWorkers();
     aiRef.current?.emitStaffHud();
-  }, [updateExpansionState]);
+  }, [pushManagedIncome, updateExpansionState]);
 
   const focusNextGoalCamera = useCallback(() => {
     const city = cityRef.current;
@@ -223,7 +251,7 @@ export default function CityViewport() {
       active: true,
       target: goal.padWorldPos.clone(),
       timer: 2.2,
-      zoom: 1.05,
+      zoom: 1.15,
     };
     setBanner(
       paid > 0
@@ -261,8 +289,12 @@ export default function CityViewport() {
     modeRef.current = mode;
     joystickRef.current.x = 0;
     joystickRef.current.z = 0;
-    if (mode === 'play') desiredZoomRef.current = 0.85;
+    if (mode === 'play') desiredZoomRef.current = Math.min(desiredZoomRef.current, 1.35);
   }, [mode]);
+
+  useEffect(() => {
+    angleRef.current = cameraAngle;
+  }, [cameraAngle]);
 
   const anyModalOpen = hqStaffOpen || upgradesOpen || missionsOpen || finaleOpen || Boolean(offlineVault);
   useEffect(() => {
@@ -292,7 +324,7 @@ export default function CityViewport() {
     if (!container) return;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 500);
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 560);
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -373,7 +405,6 @@ export default function CityViewport() {
     setExpansion(loadedExp);
     ai.syncHiredAreaStaff(loadedExp.areaStaff);
     player.setFameMultiplier(getFameMultiplier(loadedExp.prestigeLevel));
-    player.setExtraStaffPassive(getTotalAreaStaffIncome(loadedExp.areaStaff));
     city.setCityTheme(loadedExp.activeCity);
 
     const saved = loadSave();
@@ -391,6 +422,7 @@ export default function CityViewport() {
       });
 
       city.refreshNextGoalBeacon();
+      city.rebuildSolidColliders();
       upgradesRef.current = { ...saved.upgrades };
       setUpgrades({ ...saved.upgrades });
       player.restoreProgress(saved.cash, saved.padPaid, saved.upgrades);
@@ -399,9 +431,12 @@ export default function CityViewport() {
       for (let i = 0; i < saved.servers; i++) ai.hireServer();
       for (let i = 0; i < saved.cleaners; i++) ai.hireCleaner();
 
-      const baseRate =
-        city.getOwnershipStats().passivePerSec + getTotalAreaStaffIncome(loadedExp.areaStaff);
-      const totalRate = Math.round(baseRate * player.getEffectiveCashMultiplier());
+      const ids = new Set<string>();
+      city.entities.forEach((e) => {
+        if (e.unlocked) ids.add(e.id);
+      });
+      const managed = computeManagedCityIncomePerSec(ids, loadedExp.areaStaff);
+      const totalRate = Math.round(managed.totalBasePerSec * player.getEffectiveCashMultiplier());
       const offline = calculateOfflineEarnings(saved.savedAt, totalRate);
       if (offline) setOfflineVault(offline);
 
@@ -456,8 +491,8 @@ export default function CityViewport() {
       const dy = e.clientY - lastPos.y;
       lastPos = { x: e.clientX, y: e.clientY };
       const panSpeed = 0.08 * zoomRef.current;
-      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -75, 75);
-      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -170, 22);
+      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -85, 85);
+      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -175, 68);
     };
 
     const onPointerUp = () => {
@@ -465,9 +500,35 @@ export default function CityViewport() {
     };
 
     const onWheel = (e: WheelEvent) => {
-      const minZ = modeRef.current === 'play' ? 0.65 : 0.7;
-      const maxZ = modeRef.current === 'play' ? 1.5 : 3.6;
+      const minZ = modeRef.current === 'play' ? 0.55 : 0.7;
+      const maxZ = modeRef.current === 'play' ? 2.2 : 3.8;
       desiredZoomRef.current = THREE.MathUtils.clamp(desiredZoomRef.current + e.deltaY * 0.001, minZ, maxZ);
+    };
+
+    // 2-Finger Mobile Pinch-to-Zoom Support
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDistRef.current = Math.hypot(dx, dy);
+        pinchStartZoomRef.current = desiredZoomRef.current;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDistRef.current) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 10) {
+          const ratio = pinchStartDistRef.current / dist;
+          const minZ = modeRef.current === 'play' ? 0.55 : 0.7;
+          const maxZ = modeRef.current === 'play' ? 2.2 : 3.8;
+          desiredZoomRef.current = THREE.MathUtils.clamp(pinchStartZoomRef.current * ratio, minZ, maxZ);
+        }
+      }
+    };
+    const onTouchEnd = () => {
+      pinchStartDistRef.current = null;
     };
 
     const onResize = () => {
@@ -486,7 +547,10 @@ export default function CityViewport() {
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -509,10 +573,8 @@ export default function CityViewport() {
         if (goalPanRef.current.active) {
           goalPanRef.current.timer -= Math.min(dt, 0.05);
           desiredTargetRef.current.copy(goalPanRef.current.target);
-          desiredZoomRef.current = goalPanRef.current.zoom;
           if (goalPanRef.current.timer <= 0) {
             goalPanRef.current.active = false;
-            desiredZoomRef.current = 0.85;
           }
         } else {
           desiredTargetRef.current.set(player.root.position.x, 0, player.root.position.z);
@@ -536,19 +598,28 @@ export default function CityViewport() {
       } else {
         goalPanRef.current.active = false;
         player.update(dt, 0, 0);
-        const pan = 36 * zoomRef.current * Math.min(dt, 0.05);
-        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -75, 75);
-        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -170, 22);
+        const pan = 32 * zoomRef.current * Math.min(dt, 0.05);
+        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -85, 85);
+        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 68);
       }
 
-      const camLerp = goalPanRef.current.active ? 0.065 : 0.12;
+      const targetZoom = goalPanRef.current.active ? goalPanRef.current.zoom : desiredZoomRef.current;
+      const angleSpec = CAMERA_ANGLES[angleRef.current];
+      const camLerp = goalPanRef.current.active ? 0.065 : 0.11;
+
       camTargetRef.current.lerp(desiredTargetRef.current, camLerp);
-      zoomRef.current = THREE.MathUtils.lerp(zoomRef.current, desiredZoomRef.current, 0.08);
+      zoomRef.current = THREE.MathUtils.lerp(zoomRef.current, targetZoom, 0.09);
+      camHeightRef.current = THREE.MathUtils.lerp(camHeightRef.current, angleSpec.height, 0.09);
+      camDistRef.current = THREE.MathUtils.lerp(camDistRef.current, angleSpec.dist, 0.09);
 
-      camera.position.set(camTargetRef.current.x, 20 * zoomRef.current, camTargetRef.current.z + 18 * zoomRef.current);
-      camera.lookAt(camTargetRef.current.x, 0.6, camTargetRef.current.z - 1.5);
+      camera.position.set(
+        camTargetRef.current.x,
+        camHeightRef.current * zoomRef.current,
+        camTargetRef.current.z + camDistRef.current * zoomRef.current
+      );
+      camera.lookAt(camTargetRef.current.x, 0.7, camTargetRef.current.z - 1.2);
 
-      const aiDt = effects.isRushActive() ? dt * 1.35 : dt;
+      const aiDt = effects.isRushActive() ? dt * 1.25 : dt;
       ai.update(aiDt);
       effects.update(dt);
       city.update(dt);
@@ -577,6 +648,10 @@ export default function CityViewport() {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
       effects.dispose();
       city.dispose();
       renderer.dispose();
@@ -585,6 +660,19 @@ export default function CityViewport() {
   }, [focusNextGoalCamera, persistGame, syncStats]);
 
   // ==================== HANDLERS ====================
+
+  const adjustZoom = (delta: number) => {
+    const minZ = modeRef.current === 'play' ? 0.55 : 0.7;
+    const maxZ = modeRef.current === 'play' ? 2.2 : 3.8;
+    desiredZoomRef.current = THREE.MathUtils.clamp(desiredZoomRef.current + delta, minZ, maxZ);
+  };
+
+  const cycleCameraAngle = () => {
+    const idx = ANGLE_ORDER.indexOf(cameraAngle);
+    const next = ANGLE_ORDER[(idx + 1) % ANGLE_ORDER.length];
+    setCameraAngle(next);
+    setBanner(`CAMERA VIEW: ${CAMERA_ANGLES[next].label.toUpperCase()}`);
+  };
 
   const handleToggleFullscreen = async () => {
     try {
@@ -637,7 +725,7 @@ export default function CityViewport() {
     if (expansionRef.current.scooterOwned) {
       player.setScooterActive(!player.scooterActive);
       audio.playBrewPop(6);
-      setBanner(player.scooterActive ? 'BREW SCOOTER ACTIVE — 2.1X SPEED!' : 'SCOOTER PARKED');
+      setBanner(player.scooterActive ? 'BREW SCOOTER ACTIVE (1.55X SPEED)' : 'SCOOTER PARKED');
       return;
     }
     if (!player.spendCash(SCOOTER_COST)) {
@@ -693,8 +781,8 @@ export default function CityViewport() {
   const handleHireAreaStaff = (def: AreaStaffDef) => {
     const player = playerRef.current;
     if (!player) return;
-    const count = expansionRef.current.areaStaff[def.key] ?? 0;
-    if (count >= def.maxCount || !unlockedSet.has(def.requiresEntityId)) return;
+    const count = expansionRef.current.areaStaff[def.id] ?? 0;
+    if (count >= def.maxCount || !unlockedIdsRef.current.has(def.entityId)) return;
 
     const cost = getAreaStaffCost(def, count);
     if (!player.spendCash(cost)) {
@@ -705,11 +793,11 @@ export default function CityViewport() {
 
     updateExpansionState((prev) => ({
       ...prev,
-      areaStaff: { ...prev.areaStaff, [def.key]: count + 1 },
+      areaStaff: { ...prev.areaStaff, [def.id]: count + 1 },
       missionStats: { ...prev.missionStats, staffHired: prev.missionStats.staffHired + 1 },
     }));
     audio.playUpgradeChime();
-    setBanner(`HIRED ${def.roleTitle.toUpperCase()}!`);
+    setBanner(`HIRED ${def.roleTitle.toUpperCase()} AT ${def.areaName.toUpperCase()}!`);
     persistGame();
   };
 
@@ -738,9 +826,9 @@ export default function CityViewport() {
     upgradesRef.current = { ...DEFAULT_UPGRADES };
     setUpgrades({ ...DEFAULT_UPGRADES });
     cityRef.current?.resetToActOne();
-    playerRef.current?.reset(250);
+    playerRef.current?.reset(150);
     aiRef.current?.reset();
-    aiRef.current?.setMaxStackPerProduct(8);
+    aiRef.current?.setMaxStackPerProduct(6);
 
     updateExpansionState((prev) => ({
       ...createDefaultExpansion(),
@@ -754,7 +842,7 @@ export default function CityViewport() {
     setMode('play');
     audio.playUnlockFanfare(true);
     setBanner(
-      `LAUNCHED ${nextCity === 'neon-harbor' ? 'CITY 2: NEON HARBOR' : 'BREW CITY'} — PERMANENT ${fameMult}X FAME!`
+      `LAUNCHED ${nextCity === 'neon-harbor' ? 'CITY 2: NEON HARBOR' : 'BREW CITY'} — PERMANENT ${fameMult.toFixed(1)}X FAME!`
     );
     syncStats();
     persistGame();
@@ -771,11 +859,11 @@ export default function CityViewport() {
     goalPanRef.current.active = false;
     cityRef.current?.resetToActOne();
     cityRef.current?.setCityTheme('brew-city');
-    playerRef.current?.reset(50);
+    playerRef.current?.reset(40);
     playerRef.current?.setFameMultiplier(1);
-    playerRef.current?.setExtraStaffPassive(0);
+    playerRef.current?.setManagedIncomePerSec(0);
     aiRef.current?.reset();
-    aiRef.current?.setMaxStackPerProduct(8);
+    aiRef.current?.setMaxStackPerProduct(6);
     aiRef.current?.syncHiredAreaStaff(fresh.areaStaff);
     effectsRef.current?.reset();
     setHqStaffOpen(false);
@@ -801,8 +889,8 @@ export default function CityViewport() {
 
   const fameMult = getFameMultiplier(expansion.prestigeLevel);
   const effectiveMult = hud.cashMultiplier * fameMult * (rush.active ? 2 : 1);
-  const totalBasePassive = stats.passivePerSec + getTotalAreaStaffIncome(expansion.areaStaff);
-  const boostedPassive = Math.round(totalBasePassive * effectiveMult);
+  const managed = computeManagedCityIncomePerSec(unlockedSet, expansion.areaStaff);
+  const boostedPassive = Math.round(managed.totalBasePerSec * effectiveMult);
 
   const readyMissionCount = DAILY_MISSIONS.filter(
     (m) =>
@@ -814,6 +902,12 @@ export default function CityViewport() {
   const nextGoalLeft = nextGoal ? Math.max(0, nextGoal.cost - nextGoalPaid) : 0;
   const nextGoalPct = nextGoal && nextGoal.cost > 0 ? Math.round((nextGoalPaid / nextGoal.cost) * 100) : 0;
   const activePadPct = hud.activePad ? Math.round((hud.activePad.paid / hud.activePad.cost) * 100) : 0;
+
+  // On-Site roles for the building the player is currently standing near
+  const nearbySiteRoles = hud.nearbySite
+    ? AREA_STAFF_ROLES.filter((r) => r.entityId === hud.nearbySite!.entityId)
+    : [];
+  const nearbyHasUnmaxed = nearbySiteRoles.some((r) => (expansion.areaStaff[r.id] ?? 0) < r.maxCount);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-sky-200 select-none">
@@ -844,7 +938,7 @@ export default function CityViewport() {
             </span>
             {fameMult > 1 && (
               <span className="rounded-md bg-fuchsia-600 px-1.5 py-0.5 text-[10px] font-black">
-                FAME {fameMult}X
+                FAME {fameMult.toFixed(1)}X
               </span>
             )}
             {rush.active && (
@@ -873,7 +967,6 @@ export default function CityViewport() {
                 }
               }}
               className="rounded-lg bg-indigo-900/90 px-2 py-1.5 text-[11px] font-bold text-amber-200 shadow hover:bg-indigo-800"
-              title="Tap to change Time of Day"
             >
               {dayPhase}
             </button>
@@ -941,15 +1034,6 @@ export default function CityViewport() {
               </button>
             )}
             <button
-              onClick={() => {
-                playerRef.current?.addCash(500);
-                persistGame();
-              }}
-              className="rounded-lg bg-amber-400 px-2 py-1.5 text-[11px] font-bold text-slate-950 shadow"
-            >
-              +$500
-            </button>
-            <button
               onClick={handleReset}
               className="rounded-lg bg-slate-800 px-2 py-1.5 text-[11px] font-bold text-slate-200 shadow"
             >
@@ -958,7 +1042,7 @@ export default function CityViewport() {
           </div>
         </div>
 
-        {/* Row 2: Dedicated NEXT BUY Box + Non-Overlapping Status Line */}
+        {/* Row 2: Dedicated NEXT BUY Box + Status Line */}
         <div className="flex flex-wrap items-start justify-between gap-2">
           {nextGoal && (
             <button
@@ -1006,24 +1090,54 @@ export default function CityViewport() {
         </div>
       </div>
 
-      {/* Quick Scooter Ride Toggle Button (Bottom-Left) */}
-      {mode === 'play' && !anyModalOpen && (
-        <button
-          onClick={handleBuyOrToggleScooter}
-          className={`fixed bottom-3 left-3 z-20 rounded-2xl border-2 px-3.5 py-2 text-xs font-extrabold shadow-xl transition ${
-            expansion.scooterOwned
-              ? hud.scooterActive
-                ? 'border-amber-300 bg-amber-400 text-slate-950'
-                : 'border-white/50 bg-slate-900/85 text-amber-300'
-              : 'border-white/30 bg-slate-900/75 text-slate-200'
-          }`}
-        >
-          {expansion.scooterOwned
-            ? hud.scooterActive
-              ? 'Scooter: ON (2.1x)'
-              : 'Ride Scooter [E]'
-            : `Buy Scooter (${formatMoney(SCOOTER_COST)})`}
-        </button>
+      {/* Bottom-Left Controls: Camera Zoom/Angle + Scooter */}
+      {!anyModalOpen && (
+        <div className="fixed bottom-3 left-3 z-20 flex flex-col items-start gap-1.5">
+          {/* Camera Zoom (Near/Far) & Angle Switcher */}
+          <div className="flex items-center gap-1 rounded-xl border border-white/35 bg-slate-900/85 p-1 text-white shadow-xl backdrop-blur">
+            <button
+              onClick={() => adjustZoom(-0.2)}
+              title="Zoom Closer"
+              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-black hover:bg-slate-700"
+            >
+              +
+            </button>
+            <button
+              onClick={cycleCameraAngle}
+              title="Switch Camera Angle"
+              className="rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-extrabold hover:bg-sky-500"
+            >
+              Cam: {CAMERA_ANGLES[cameraAngle].label}
+            </button>
+            <button
+              onClick={() => adjustZoom(0.2)}
+              title="Zoom Farther"
+              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-black hover:bg-slate-700"
+            >
+              &minus;
+            </button>
+          </div>
+
+          {/* Scooter Quick Button */}
+          {mode === 'play' && (
+            <button
+              onClick={handleBuyOrToggleScooter}
+              className={`rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold shadow-xl transition ${
+                expansion.scooterOwned
+                  ? hud.scooterActive
+                    ? 'border-amber-300 bg-amber-400 text-slate-950'
+                    : 'border-white/50 bg-slate-900/85 text-amber-300'
+                  : 'border-white/30 bg-slate-900/75 text-slate-200'
+              }`}
+            >
+              {expansion.scooterOwned
+                ? hud.scooterActive
+                  ? 'Scooter: ON (1.55x)'
+                  : 'Ride Scooter [E]'
+                : `Buy Scooter (${formatMoney(SCOOTER_COST)})`}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Live Pad Investment Tracker Card */}
@@ -1049,6 +1163,47 @@ export default function CityViewport() {
         </div>
       )}
 
+      {/* On-Site Quick Staff Hire Card when standing near any unlocked building */}
+      {mode === 'play' && !anyModalOpen && !hud.activePad && hud.nearbySite && nearbyHasUnmaxed && (
+        <div className="fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-sky-400/70 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="truncate text-[11px] font-extrabold text-sky-300">
+              {hud.nearbySite.label.toUpperCase()}
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+              {hasZoneHRManager(hud.nearbySite.zone, expansion.areaStaff) ? 'HR ACTIVE' : 'HIRE HERE'}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {nearbySiteRoles.map((role) => {
+              const count = expansion.areaStaff[role.id] ?? 0;
+              if (count >= role.maxCount) return null;
+              const cost = getAreaStaffCost(role, count);
+              const canAfford = hud.cash >= cost;
+              return (
+                <div key={role.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-800/90 px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-bold text-white">
+                      {role.roleTitle} ({count}/{role.maxCount})
+                    </div>
+                    <div className="text-[10px] font-semibold text-emerald-300">
+                      +{formatMoney(role.incomePerSec)}/s &bull; Boosts area profit
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleHireAreaStaff(role)}
+                    disabled={!canAfford}
+                    className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 disabled:bg-slate-700 disabled:text-slate-400"
+                  >
+                    {formatMoney(cost)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Compact Live Mini-Map */}
       {mode === 'play' && !anyModalOpen && (
         <MiniMap getSnapshot={getMiniMapSnapshot} onExpandMap={() => setMode('map')} />
@@ -1061,7 +1216,6 @@ export default function CityViewport() {
         staff={staff}
         areaStaff={expansion.areaStaff}
         unlockedIds={unlockedSet}
-        cityPassivePerSec={stats.passivePerSec}
         effectiveMultiplier={effectiveMult}
         onHireShopServer={handleHireShopServer}
         onHireCleaner={handleHireCleaner}
@@ -1147,7 +1301,7 @@ export default function CityViewport() {
               </span>{' '}
               with a permanent{' '}
               <span className="font-black text-amber-300">
-                {getFameMultiplier(expansion.prestigeLevel + 1)}x Brand Fame Multiplier
+                {getFameMultiplier(expansion.prestigeLevel + 1).toFixed(1)}x Brand Fame Multiplier
               </span>{' '}
               + 10 Achievement Stars!
             </p>
@@ -1156,7 +1310,7 @@ export default function CityViewport() {
                 onClick={handlePrestigeCityTwo}
                 className="w-full rounded-xl bg-fuchsia-600 py-2.5 text-xs font-black text-white shadow hover:bg-fuchsia-500"
               >
-                Prestige &rarr; Launch City 2 ({getFameMultiplier(expansion.prestigeLevel + 1)}x Fame)
+                Prestige &rarr; Launch City 2 ({getFameMultiplier(expansion.prestigeLevel + 1).toFixed(1)}x Fame)
               </button>
               <div className="flex gap-2">
                 <button
