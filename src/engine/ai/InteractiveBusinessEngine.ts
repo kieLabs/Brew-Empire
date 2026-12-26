@@ -481,4 +481,600 @@ export class InteractiveBusinessEngine {
 
     const tag = new THREE.Mesh(
       new THREE.PlaneGeometry(1.65, 0.44),
-      this.getBubbleMaterial(tagText, isManager ? '#F59E0B' : '#DC26
+      this.getBubbleMaterial(tagText, isManager ? '#F59E0B' : '#DC2626', isManager ? '#0F172A' : '#FFFFFF')
+    );
+    tag.position.set(0, 2.75, 0);
+    root.add(tag);
+
+    return { root, leftLeg, rightLeg };
+  }
+
+  private buildCustomerMesh(shirtColor: number, isVip: boolean) {
+    const mats = this.city.mats;
+    const root = new THREE.Group();
+    const skinMat = mats.get('aiSkin', 0xfdba74);
+    const shirtMat = mats.get(`shirt_${shirtColor}`, shirtColor);
+
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 12), mats.shadowBlob);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.16;
+    root.add(shadow);
+
+    const legGeo = new THREE.BoxGeometry(0.22, 0.6, 0.22);
+    const leftLeg = new THREE.Mesh(legGeo, mats.darkRoof);
+    leftLeg.position.set(-0.15, 0.45, 0);
+    const rightLeg = new THREE.Mesh(legGeo, mats.darkRoof);
+    rightLeg.position.set(0.15, 0.45, 0);
+    root.add(leftLeg, rightLeg);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.78, 0.38), shirtMat);
+    torso.position.y = 1.1;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), skinMat);
+    head.position.y = 1.8;
+    root.add(torso, head);
+
+    if (isVip) {
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.2, 0.22, 6), mats.goldBright);
+      crown.position.y = 2.18;
+      root.add(crown);
+    }
+
+    return { root, leftLeg, rightLeg };
+  }
+
+  // ==================== STAFF SPAWNING (PER BUSINESS) ====================
+
+  private ensureStaffSpawned() {
+    for (const rt of this.runtimes.values()) {
+      if (!this.city.entities.get(rt.spec.id)?.unlocked) continue;
+      const spec = rt.spec;
+
+      // 1. Dedicated Cashier (Dealer)
+      if ((this.hiredCounts[spec.cashierStaffId] ?? 0) > 0) {
+        const key = `${spec.id}_cashier`;
+        if (!this.staff.some((s) => s.key === key)) {
+          const { root, leftLeg, rightLeg } = this.buildUniformStaffMesh(`${spec.shortName.toUpperCase()} CASHIER`, false);
+          root.position.set(spec.counterStandPos[0], 0, spec.counterStandPos[1] - 0.6);
+          const stackAnchor = new THREE.Group();
+          stackAnchor.position.set(0, 1.05, 0.55);
+          root.add(stackAnchor);
+          this.city.scene.add(root);
+
+          this.staff.push({
+            key,
+            businessId: spec.id,
+            role: 'cashier',
+            root,
+            leftLeg,
+            rightLeg,
+            stackAnchor,
+            carried: [],
+            state: 'to_post',
+            stationIndex: 0,
+            targetPos: new THREE.Vector3(spec.counterStandPos[0], 0, spec.counterStandPos[1]),
+            postPos: new THREE.Vector3(spec.counterStandPos[0], 0, spec.counterStandPos[1]),
+            timer: 0,
+            emptyWaitTimer: 0,
+            walkCycle: 0,
+            speed: 4.5,
+            maxCarry: 3,
+          });
+        }
+      }
+
+      // 2. Stock Runners (Up to 2 per business, non-overlapping deposit offsets)
+      const runnerCount = Math.min(2, this.hiredCounts[spec.runnerStaffId] ?? 0);
+      for (let i = 0; i < runnerCount; i++) {
+        const key = `${spec.id}_runner_${i}`;
+        if (!this.staff.some((s) => s.key === key)) {
+          const { root, leftLeg, rightLeg } = this.buildUniformStaffMesh(`${spec.shortName.toUpperCase()} RUNNER`, false);
+          const firstSt = spec.stations[i % spec.stations.length];
+          root.position.set(spec.counterStandPos[0] + (i === 0 ? -1.8 : 1.8), 0, spec.counterStandPos[1] - 1.2);
+          const stackAnchor = new THREE.Group();
+          stackAnchor.position.set(0, 1.05, 0.55);
+          root.add(stackAnchor);
+          this.city.scene.add(root);
+
+          this.staff.push({
+            key,
+            businessId: spec.id,
+            role: 'runner',
+            root,
+            leftLeg,
+            rightLeg,
+            stackAnchor,
+            carried: [],
+            state: 'to_fetch',
+            stationIndex: i % spec.stations.length,
+            targetPos: new THREE.Vector3(firstSt.pickupPos[0], 0, firstSt.pickupPos[1]),
+            postPos: new THREE.Vector3(spec.counterStandPos[0] + (i === 0 ? -1.8 : 1.8), 0, spec.counterStandPos[1]),
+            timer: 0,
+            emptyWaitTimer: 0,
+            walkCycle: i * 1.3,
+            speed: 4.8,
+            maxCarry: 4,
+          });
+        }
+      }
+
+      // 3. Branch HR Manager (Gold Cap)
+      if ((this.hiredCounts[spec.hrStaffId] ?? 0) > 0) {
+        const key = `${spec.id}_hr`;
+        if (!this.staff.some((s) => s.key === key)) {
+          const { root, leftLeg, rightLeg } = this.buildUniformStaffMesh(`${spec.shortName.toUpperCase()} HR`, true);
+          const hx = spec.cashDropPos[0];
+          const hz = spec.counterStandPos[1] - 2.6;
+          root.position.set(hx, 0, hz);
+          const stackAnchor = new THREE.Group();
+          root.add(stackAnchor);
+          this.city.scene.add(root);
+
+          this.staff.push({
+            key,
+            businessId: spec.id,
+            role: 'hr',
+            root,
+            leftLeg,
+            rightLeg,
+            stackAnchor,
+            carried: [],
+            state: 'at_post',
+            stationIndex: 0,
+            targetPos: new THREE.Vector3(hx, 0, hz),
+            postPos: new THREE.Vector3(hx, 0, hz),
+            timer: 0,
+            emptyWaitTimer: 0,
+            walkCycle: 0,
+            speed: 3.5,
+            maxCarry: 0,
+          });
+        }
+      }
+    }
+  }
+
+  // ==================== CUSTOMERS LOOP ====================
+
+  private getQueueFor(businessId: string) {
+    return this.customers
+      .filter((c) => c.businessId === businessId && (c.state === 'to_queue' || c.state === 'queuing'))
+      .sort((a, b) => a.queueIndex - b.queueIndex);
+  }
+
+  private getQueueSlotPos(spec: InteractiveBusinessSpec, index: number): THREE.Vector3 {
+    return new THREE.Vector3(
+      spec.queueAnchor[0] + (index - 1) * 1.18,
+      0,
+      spec.queueAnchor[1] + (index > 2 ? 0.85 : 0)
+    );
+  }
+
+  private reflowQueue(businessId: string) {
+    const rt = this.runtimes.get(businessId);
+    if (!rt) return;
+    const queue = this.getQueueFor(businessId);
+    queue.forEach((c, idx) => {
+      c.queueIndex = idx;
+      c.targetPos.copy(this.getQueueSlotPos(rt.spec, idx));
+      if (c.state === 'queuing' && c.root.position.distanceTo(c.targetPos) > 0.25) {
+        c.state = 'to_queue';
+      }
+    });
+  }
+
+  private spawnCustomerFor(rt: BusinessRuntime) {
+    const queue = this.getQueueFor(rt.spec.id);
+    if (queue.length >= 4) return;
+
+    rt.spawnCounter++;
+    const isVip = rt.spawnCounter % 7 === 0;
+    const shirt = isVip
+      ? CITY_PALETTE.amberGold
+      : CUSTOMER_SHIRTS[(rt.spawnCounter + rt.spec.zone) % CUSTOMER_SHIRTS.length];
+    const { root, leftLeg, rightLeg } = this.buildCustomerMesh(shirt, isVip);
+
+    root.position.set(
+      rt.spec.spawnEntry[0] + (Math.random() - 0.5) * 4.5,
+      0,
+      rt.spec.spawnEntry[1]
+    );
+
+    const heldItem = this.createProductProp(rt.spec.stations[0].productId);
+    heldItem.position.set(0.32, 1.08, 0.35);
+    heldItem.visible = false;
+    root.add(heldItem);
+
+    const itemsNeeded = isVip ? 2 : Math.random() > 0.65 ? 2 : 1;
+    const bubbleMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 0.54),
+      this.getBubbleMaterial(
+        isVip ? `VIP ${itemsNeeded}x` : `${itemsNeeded}x Order`,
+        isVip ? '#FEF08A' : '#FFFFFF',
+        '#0F172A'
+      )
+    );
+    bubbleMesh.position.set(0, 2.75, 0);
+    root.add(bubbleMesh);
+
+    const qIdx = queue.length;
+    this.city.scene.add(root);
+    this.customers.push({
+      id: this.nextId++,
+      businessId: rt.spec.id,
+      root,
+      leftLeg,
+      rightLeg,
+      heldItem,
+      bubbleMesh,
+      state: 'to_queue',
+      queueIndex: qIdx,
+      itemsNeeded,
+      itemsReceived: 0,
+      isVip,
+      targetPos: this.getQueueSlotPos(rt.spec, qIdx),
+      restSpotIdx: -1,
+      stayTimer: 0,
+      walkCycle: 0,
+      speed: isVip ? 3.8 : 3.0 + Math.random() * 0.6,
+    });
+  }
+
+  // ==================== MAIN UPDATE LOOP ====================
+
+  public update(dt: number) {
+    const step = Math.min(dt, 0.05);
+
+    this.staffSyncTimer += step;
+    if (this.staffSyncTimer >= 1.2) {
+      this.staffSyncTimer = 0;
+      this.ensureStaffSpawned();
+    }
+
+    // Spawn customers for each unlocked interactive business
+    for (const rt of this.runtimes.values()) {
+      if (!this.city.entities.get(rt.spec.id)?.unlocked) continue;
+      rt.spawnTimer -= step;
+      if (rt.spawnTimer <= 0) {
+        rt.spawnTimer = 3.2 + Math.random() * 1.4;
+        this.spawnCustomerFor(rt);
+      }
+    }
+
+    this.updateCustomers(step);
+    this.updateStaff(step);
+  }
+
+  private moveToward(
+    root: THREE.Group,
+    leftLeg: THREE.Mesh,
+    rightLeg: THREE.Mesh,
+    target: THREE.Vector3,
+    speed: number,
+    dt: number,
+    walkCycle: number
+  ): { arrived: boolean; walkCycle: number } {
+    const dx = target.x - root.position.x;
+    const dz = target.z - root.position.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist < 0.24) {
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, dt * 10);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, dt * 10);
+      return { arrived: true, walkCycle };
+    }
+
+    const move = Math.min(dist, speed * dt);
+    root.position.x += (dx / dist) * move;
+    root.position.z += (dz / dist) * move;
+    root.rotation.y = Math.atan2(dx, dz);
+
+    const nextCycle = walkCycle + dt * speed * 2.1;
+    const swing = Math.sin(nextCycle) * 0.56;
+    leftLeg.rotation.x = swing;
+    rightLeg.rotation.x = -swing;
+    return { arrived: false, walkCycle: nextCycle };
+  }
+
+  private updateCustomers(dt: number) {
+    for (let i = this.customers.length - 1; i >= 0; i--) {
+      const c = this.customers[i];
+      const rt = this.runtimes.get(c.businessId);
+      if (!rt) continue;
+
+      if (c.state === 'to_queue') {
+        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        c.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          c.state = 'queuing';
+          c.root.rotation.y = Math.PI; // Face North toward counter
+        }
+      } else if (c.state === 'to_rest') {
+        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        c.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          c.state = 'resting';
+          c.stayTimer = 5.5;
+          c.bubbleMesh.visible = false;
+        }
+      } else if (c.state === 'resting') {
+        c.stayTimer -= dt;
+        if (c.stayTimer <= 0) {
+          if (c.restSpotIdx >= 0) {
+            const spot = rt.spec.restSpots[c.restSpotIdx];
+            rt.occupiedRestSpots.delete(c.restSpotIdx);
+            c.restSpotIdx = -1;
+            const hrBoost = (this.hiredCounts[rt.spec.hrStaffId] ?? 0) > 0 ? 1.25 : 1.0;
+            this.callbacks.onSpawnCash(
+              new THREE.Vector3(rt.spec.cashDropPos[0], 0, rt.spec.cashDropPos[1]),
+              Math.round(spot.tipAmount * hrBoost)
+            );
+          }
+          c.heldItem.visible = false;
+          c.state = 'leaving';
+          c.targetPos.set(rt.spec.spawnEntry[0], 0, rt.spec.spawnEntry[1]);
+        }
+      } else if (c.state === 'leaving') {
+        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        c.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          this.city.scene.remove(c.root);
+          this.customers.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private isCashierAtPost(businessId: string): boolean {
+    return this.staff.some((s) => s.businessId === businessId && s.role === 'cashier' && s.state === 'at_post');
+  }
+
+  private isAnotherRunnerCovering(businessId: string, excludeKey: string): boolean {
+    return this.staff.some(
+      (s) => s.businessId === businessId && s.key !== excludeKey && s.state === 'covering_counter'
+    );
+  }
+
+  private updateStaff(dt: number) {
+    for (const s of this.staff) {
+      const rt = this.runtimes.get(s.businessId);
+      if (!rt) continue;
+
+      const hrActive = (this.hiredCounts[rt.spec.hrStaffId] ?? 0) > 0;
+      const speedMult = hrActive ? 1.35 : 1.0;
+
+      // 3. Branch HR Manager supervises openly
+      if (s.role === 'hr') {
+        s.root.rotation.y = Math.sin(performance.now() * 0.0022) * 0.55;
+        continue;
+      }
+
+      const hasWaiting = this.customers.some((c) => c.businessId === s.businessId && c.state === 'queuing');
+      const totalStock = this.getCounterStockCount(s.businessId);
+
+      // 1. CASHIER (DEALER) LOGIC — Sells at counter, self-fetches if empty!
+      if (s.role === 'cashier') {
+        if (s.state === 'to_post') {
+          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.postPos, s.speed * speedMult, dt, s.walkCycle);
+          s.walkCycle = res.walkCycle;
+          if (res.arrived) {
+            s.state = 'at_post';
+            s.root.rotation.y = 0; // Face South toward customers
+            s.timer = 0;
+            s.emptyWaitTimer = 0;
+          }
+        } else if (s.state === 'at_post') {
+          s.root.rotation.y = 0;
+          if (totalStock > 0 && hasWaiting) {
+            s.emptyWaitTimer = 0;
+            s.timer += dt * speedMult;
+            if (s.timer >= 0.42) {
+              s.timer = 0;
+              const served = this.serveFromCounterStock(s.businessId);
+              if (served) this.callbacks.onSpawnCash(served.cashPos, served.payout);
+            }
+          } else if (totalStock === 0) {
+            const runnerArriving = this.staff.some(
+              (r) =>
+                r.businessId === s.businessId &&
+                r.role === 'runner' &&
+                r.state === 'to_deposit' &&
+                r.root.position.distanceTo(s.postPos) < 4.0
+            );
+            if (!runnerArriving) {
+              s.emptyWaitTimer += dt;
+              if (s.emptyWaitTimer >= 0.85) {
+                s.emptyWaitTimer = 0;
+                s.stationIndex = (s.stationIndex + 1) % rt.spec.stations.length;
+                const st = rt.spec.stations[s.stationIndex];
+                s.targetPos.set(st.pickupPos[0], 0, st.pickupPos[1]);
+                s.state = 'to_fetch';
+              }
+            }
+          }
+        } else if (s.state === 'to_fetch') {
+          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.targetPos, s.speed * speedMult, dt, s.walkCycle);
+          s.walkCycle = res.walkCycle;
+          if (res.arrived) {
+            s.state = 'fetching';
+            s.timer = 0;
+          }
+        } else if (s.state === 'fetching') {
+          s.timer += dt * speedMult;
+          if (s.timer >= 0.44) {
+            s.timer = 0;
+            const st = rt.spec.stations[s.stationIndex];
+            const prop = this.createProductProp(st.productId);
+            prop.position.y = s.carried.length * st.stackHeight;
+            s.stackAnchor.add(prop);
+            s.carried.push({ station: st, mesh: prop });
+            if (s.carried.length >= s.maxCarry) {
+              s.targetPos.copy(s.postPos);
+              s.state = 'to_deposit';
+            }
+          }
+        } else if (s.state === 'to_deposit') {
+          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.postPos, s.speed * speedMult, dt, s.walkCycle);
+          s.walkCycle = res.walkCycle;
+          if (res.arrived) {
+            s.state = 'depositing';
+            s.timer = 0;
+          }
+        } else if (s.state === 'depositing') {
+          s.timer += dt * speedMult;
+          if (s.timer >= 0.16) {
+            s.timer = 0;
+            const top = s.carried[s.carried.length - 1];
+            if (top && this.hasCounterSpace(s.businessId, top.station.productId)) {
+              s.carried.pop();
+              s.stackAnchor.remove(top.mesh);
+              this.placeItemOnCounter(s.businessId, top.station.productId);
+            } else {
+              s.state = 'at_post';
+            }
+          }
+        }
+        continue;
+      }
+
+      // 2. RUNNER LOGIC — Restocks all products + Covers counter when Cashier is away!
+      const cashierPresent = this.isCashierAtPost(s.businessId);
+      const coverSpot = new THREE.Vector3(rt.spec.counterStandPos[0], 0, rt.spec.counterStandPos[1]);
+
+      if (s.state === 'covering_counter') {
+        if (cashierPresent || totalStock === 0 || !hasWaiting) {
+          s.stationIndex = (s.stationIndex + 1) % rt.spec.stations.length;
+          const nextSt = rt.spec.stations[s.stationIndex];
+          s.targetPos.set(nextSt.pickupPos[0], 0, nextSt.pickupPos[1]);
+          s.state = s.carried.length > 0 ? 'to_deposit' : 'to_fetch';
+          continue;
+        }
+        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, coverSpot, s.speed * speedMult, dt, s.walkCycle);
+        s.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          s.root.rotation.y = 0;
+          s.timer += dt * speedMult;
+          if (s.timer >= 0.46) {
+            s.timer = 0;
+            const served = this.serveFromCounterStock(s.businessId);
+            if (served) this.callbacks.onSpawnCash(served.cashPos, served.payout);
+          }
+        }
+        continue;
+      }
+
+      if (
+        !cashierPresent &&
+        totalStock > 0 &&
+        hasWaiting &&
+        s.carried.length === 0 &&
+        !this.isAnotherRunnerCovering(s.businessId, s.key)
+      ) {
+        s.state = 'covering_counter';
+        s.timer = 0;
+        continue;
+      }
+
+      if (s.state === 'to_fetch') {
+        const st = rt.spec.stations[s.stationIndex];
+        if (!this.hasCounterSpace(s.businessId, st.productId) && s.carried.length === 0) {
+          // Switch to another lane that needs stock
+          const openIdx = rt.spec.stations.findIndex((x) => this.hasCounterSpace(s.businessId, x.productId));
+          if (openIdx >= 0) {
+            s.stationIndex = openIdx;
+            const nxt = rt.spec.stations[openIdx];
+            s.targetPos.set(nxt.pickupPos[0], 0, nxt.pickupPos[1]);
+          } else {
+            s.leftLeg.rotation.x = THREE.MathUtils.lerp(s.leftLeg.rotation.x, 0, dt * 8);
+            s.rightLeg.rotation.x = THREE.MathUtils.lerp(s.rightLeg.rotation.x, 0, dt * 8);
+            continue;
+          }
+        }
+        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.targetPos, s.speed * speedMult, dt, s.walkCycle);
+        s.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          s.state = 'fetching';
+          s.timer = 0;
+        }
+      } else if (s.state === 'fetching') {
+        s.timer += dt * speedMult;
+        if (s.timer >= 0.46) {
+          s.timer = 0;
+          const st = rt.spec.stations[s.stationIndex];
+          const prop = this.createProductProp(st.productId);
+          prop.position.y = s.carried.length * st.stackHeight;
+          s.stackAnchor.add(prop);
+          s.carried.push({ station: st, mesh: prop });
+          if (s.carried.length >= s.maxCarry) {
+            s.targetPos.copy(s.postPos);
+            s.state = 'to_deposit';
+          }
+        }
+      } else if (s.state === 'to_deposit') {
+        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.postPos, s.speed * speedMult, dt, s.walkCycle);
+        s.walkCycle = res.walkCycle;
+        if (res.arrived) {
+          s.state = 'depositing';
+          s.timer = 0;
+        }
+      } else if (s.state === 'depositing') {
+        s.timer += dt * speedMult;
+        if (s.timer >= 0.16) {
+          s.timer = 0;
+          const top = s.carried[s.carried.length - 1];
+          if (top && this.hasCounterSpace(s.businessId, top.station.productId)) {
+            s.carried.pop();
+            s.stackAnchor.remove(top.mesh);
+            this.placeItemOnCounter(s.businessId, top.station.productId);
+          } else if (s.carried.length === 0) {
+            if (
+              !this.isCashierAtPost(s.businessId) &&
+              this.getCounterStockCount(s.businessId) > 0 &&
+              hasWaiting &&
+              !this.isAnotherRunnerCovering(s.businessId, s.key)
+            ) {
+              s.state = 'covering_counter';
+            } else {
+              s.stationIndex = (s.stationIndex + 1) % rt.spec.stations.length;
+              const nxt = rt.spec.stations[s.stationIndex];
+              s.targetPos.set(nxt.pickupPos[0], 0, nxt.pickupPos[1]);
+              s.state = 'to_fetch';
+            }
+          } else {
+            // Current lane full; discard leftover on stack safely so runner keeps moving
+            const extra = s.carried.pop()!;
+            s.stackAnchor.remove(extra.mesh);
+          }
+        }
+      }
+    }
+  }
+
+  public getMiniMapActors(): MiniMapActor[] {
+    const out: MiniMapActor[] = [];
+    this.customers.forEach((c) => {
+      out.push({ x: c.root.position.x, z: c.root.position.z, kind: c.isVip ? 'vip' : 'customer' });
+    });
+    this.staff.forEach((s) => {
+      out.push({ x: s.root.position.x, z: s.root.position.z, kind: 'server' });
+    });
+    return out;
+  }
+
+  public reset() {
+    this.customers.forEach((c) => this.city.scene.remove(c.root));
+    this.customers.length = 0;
+
+    this.staff.forEach((s) => this.city.scene.remove(s.root));
+    this.staff.length = 0;
+
+    this.runtimes.forEach((rt) => {
+      rt.stocks.forEach((col) => {
+        col.forEach((it) => this.city.scene.remove(it.mesh));
+        col.length = 0;
+      });
+      rt.occupiedRestSpots.clear();
+      rt.spawnTimer = 1.8;
+      rt.spawnCounter = 0;
+    });
+  }
+}
