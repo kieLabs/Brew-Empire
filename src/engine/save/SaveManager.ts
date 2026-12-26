@@ -51,7 +51,7 @@ export interface SaveDataV2 {
 
 export const SAVE_STORAGE_KEY = 'brew_empire_save_v1';
 export const CURRENT_SAVE_VERSION = 2;
-export const SCOOTER_COST = 800;
+export const SCOOTER_COST = 1200;
 
 export const DEFAULT_UPGRADES: UpgradeLevels = {
   moveSpeed: 0,
@@ -76,56 +76,56 @@ export const UPGRADE_LIST: UpgradeConfig[] = [
     name: 'Table Space',
     description: 'Expand counter lanes to stack more Tea, Iced Tea & Burgers',
     maxLevel: 10,
-    baseCost: 90,
-    costMultiplier: 1.75,
+    baseCost: 110,
+    costMultiplier: 1.85,
     formatValue: (lv) => `${6 + lv * 2} / Lane`,
   },
   {
     id: 'moveSpeed',
     name: 'Move Speed',
-    description: 'Walk faster across shops and city avenues',
+    description: 'Walk smoothly and faster across shops and city plazas',
     maxLevel: 10,
-    baseCost: 80,
-    costMultiplier: 1.68,
-    formatValue: (lv) => `${(9.5 + lv * 1.1).toFixed(1)} m/s`,
+    baseCost: 95,
+    costMultiplier: 1.8,
+    formatValue: (lv) => `${(5.2 + lv * 0.35).toFixed(2)} m/s`,
   },
   {
     id: 'stackLimit',
     name: 'Tray Stack Limit',
     description: 'Carry taller stacks in your hands at once',
     maxLevel: 10,
-    baseCost: 110,
-    costMultiplier: 1.78,
-    formatValue: (lv) => `${6 + lv * 2} Items`,
+    baseCost: 120,
+    costMultiplier: 1.85,
+    formatValue: (lv) => `${5 + lv * 2} Items`,
   },
   {
     id: 'brewSpeed',
     name: 'Brew Speed',
     description: 'Fill your tray faster at every drink & burger machine',
     maxLevel: 10,
-    baseCost: 130,
-    costMultiplier: 1.72,
-    formatValue: (lv) => `${(1 + lv * 0.25).toFixed(2)}x`,
+    baseCost: 140,
+    costMultiplier: 1.85,
+    formatValue: (lv) => `${(1 + lv * 0.16).toFixed(2)}x`,
   },
   {
     id: 'cashMultiplier',
     name: 'Cash Multiplier',
-    description: 'Boost earnings from serving, tips, and city rent',
+    description: 'Steadily boost earnings from serving, tips, and city branches',
     maxLevel: 10,
-    baseCost: 220,
-    costMultiplier: 1.9,
-    formatValue: (lv) => `${(1 + lv * 0.3).toFixed(2)}x`,
+    baseCost: 280,
+    costMultiplier: 2.05,
+    formatValue: (lv) => `${(1 + lv * 0.12).toFixed(2)}x`,
   },
 ];
 
 export const MISSION_LIST: MissionDef[] = [
-  { id: 'm_serve_15', title: 'Serve 15 Orders', metric: 'cupsServed', target: 15, cashReward: 250, starReward: 1 },
-  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', metric: 'tablesCleaned', target: 5, cashReward: 350, starReward: 1 },
-  { id: 'm_build_4', title: 'Unlock 4 Upgrades/Areas', metric: 'buildingsBought', target: 4, cashReward: 1200, starReward: 2 },
-  { id: 'm_hire_3', title: 'Hire 3 AI Staff', metric: 'staffHired', target: 3, cashReward: 1500, starReward: 2 },
-  { id: 'm_serve_80', title: 'Serve 80 Total Orders', metric: 'cupsServed', target: 80, cashReward: 6000, starReward: 3 },
-  { id: 'm_build_12', title: 'Own 12 City Properties', metric: 'buildingsBought', target: 12, cashReward: 45000, starReward: 4 },
-  { id: 'm_hire_8', title: 'Build Team of 8 Staff', metric: 'staffHired', target: 8, cashReward: 35000, starReward: 4 },
+  { id: 'm_serve_15', title: 'Serve 15 Orders', metric: 'cupsServed', target: 15, cashReward: 120, starReward: 1 },
+  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', metric: 'tablesCleaned', target: 5, cashReward: 180, starReward: 1 },
+  { id: 'm_build_4', title: 'Unlock 4 Upgrades/Areas', metric: 'buildingsBought', target: 4, cashReward: 450, starReward: 2 },
+  { id: 'm_hire_3', title: 'Hire 3 AI Staff', metric: 'staffHired', target: 3, cashReward: 650, starReward: 2 },
+  { id: 'm_serve_80', title: 'Serve 80 Total Orders', metric: 'cupsServed', target: 80, cashReward: 1800, starReward: 3 },
+  { id: 'm_build_12', title: 'Own 12 City Properties', metric: 'buildingsBought', target: 12, cashReward: 12000, starReward: 4 },
+  { id: 'm_hire_8', title: 'Build Team of 8 Staff', metric: 'staffHired', target: 8, cashReward: 15000, starReward: 4 },
 ];
 
 export function getUpgradeCost(id: UpgradeId, currentLevel: number): number {
@@ -135,10 +135,10 @@ export function getUpgradeCost(id: UpgradeId, currentLevel: number): number {
 
 export function computePlayerStats(levels: UpgradeLevels) {
   return {
-    moveSpeed: 9.5 + levels.moveSpeed * 1.1,
-    maxStack: 6 + levels.stackLimit * 2,
-    brewInterval: Math.max(0.08, 0.36 / (1 + levels.brewSpeed * 0.25)),
-    cashMultiplier: 1 + levels.cashMultiplier * 0.3,
+    moveSpeed: 5.2 + levels.moveSpeed * 0.35, // Smooth 5.2 -> 8.7 m/s
+    maxStack: 5 + levels.stackLimit * 2,
+    brewInterval: Math.max(0.18, 0.48 / (1 + levels.brewSpeed * 0.16)),
+    cashMultiplier: 1 + levels.cashMultiplier * 0.12, // Balanced 1.0x -> 2.2x
     maxTableStack: 6 + levels.tableSpace * 2,
   };
 }
@@ -157,10 +157,10 @@ export function calculateOfflineEarnings(
   hqAccountants: number
 ): { secondsAway: number; earned: number } {
   const secondsAway = Math.floor((Date.now() - savedAt) / 1000);
-  if (secondsAway < 15 || passivePerSec <= 0) return { secondsAway: 0, earned: 0 };
+  if (secondsAway < 30 || passivePerSec <= 0) return { secondsAway: 0, earned: 0 };
 
-  const cappedSeconds = Math.min(secondsAway, 12 * 3600); // Up to 12 hours offline
-  const accountantRate = 0.45 + Math.min(4, hqAccountants) * 0.12; // 45% -> 93% efficiency
+  const cappedSeconds = Math.min(secondsAway, 8 * 3600);
+  const accountantRate = 0.25 + Math.min(4, hqAccountants) * 0.08;
   const earned = Math.round(cappedSeconds * passivePerSec * effectiveMultiplier * accountantRate);
   return { secondsAway: cappedSeconds, earned };
 }
@@ -207,7 +207,7 @@ export function migrateSave(raw: unknown): SaveDataV2 | null {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
     savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
-    cash: typeof obj.cash === 'number' && Number.isFinite(obj.cash) ? Math.max(0, Math.floor(obj.cash)) : 50,
+    cash: typeof obj.cash === 'number' && Number.isFinite(obj.cash) ? Math.max(0, Math.floor(obj.cash)) : 40,
     unlockedIds,
     padPaid,
     servers: clampInt(obj.servers, 4),
