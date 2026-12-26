@@ -1,26 +1,15 @@
-export type AreaStaffKey =
-  | 'z3_drivethru_staff'
-  | 'z3_hr_manager'
-  | 'z4_factory_staff'
-  | 'z4_hr_manager'
-  | 'z5_stand_staff'
-  | 'z5_hr_manager'
-  | 'z6_waterfront_staff'
-  | 'z6_hq_accountant';
+import {
+  AREA_STAFF_ROLES,
+  AreaStaffConfig,
+  CITY_1_ENTITIES,
+  CityThemeId,
+  ZoneId,
+} from '@/data/cities/city1-brew-city';
+import { SCOOTER_COST } from '@/engine/save/SaveManager';
 
-export interface AreaStaffDef {
-  key: AreaStaffKey;
-  zone: 3 | 4 | 5 | 6;
-  areaName: string;
-  roleTitle: string;
-  description: string;
-  requiresEntityId: string;
-  maxCount: number;
-  baseCost: number;
-  costMultiplier: number;
-  incomePerSec: number;
-  isManager?: boolean;
-}
+export { SCOOTER_COST };
+export type AreaStaffKey = string;
+export type AreaStaffDef = AreaStaffConfig;
 
 export interface MissionDef {
   id: string;
@@ -39,13 +28,11 @@ export interface MissionStats {
   cashEarned: number;
 }
 
-export type CityThemeId = 'brew-city' | 'neon-harbor';
-
 export interface ExpansionDataV1 {
   version: number;
-  tableSpaceLevel: number; // 0..10 (8 -> 28 items per counter lane)
+  tableSpaceLevel: number;
   scooterOwned: boolean;
-  areaStaff: Record<AreaStaffKey, number>;
+  areaStaff: Record<string, number>;
   missionStats: MissionStats;
   claimedMissions: string[];
   stars: number;
@@ -53,137 +40,30 @@ export interface ExpansionDataV1 {
   activeCity: CityThemeId;
 }
 
-export const EXPANSION_STORAGE_KEY = 'brew_empire_expansion_v1';
-export const SCOOTER_COST = 600;
+export const EXPANSION_STORAGE_KEY = 'brew_empire_expansion_v2';
 
-export const AREA_STAFF_CATALOG: AreaStaffDef[] = [
-  {
-    key: 'z3_drivethru_staff',
-    zone: 3,
-    areaName: 'Zone 3 • Drive-Thru & Delivery',
-    roleTitle: 'Drive-Thru & Box Staff',
-    description: 'Packs Brew Boxes & serves drive-thru car lane',
-    requiresEntityId: 'z3_drivethru_window',
-    maxCount: 3,
-    baseCost: 850,
-    costMultiplier: 1.75,
-    incomePerSec: 45,
-  },
-  {
-    key: 'z3_hr_manager',
-    zone: 3,
-    areaName: 'Zone 3 • Drive-Thru & Delivery',
-    roleTitle: 'West Wing HR Manager',
-    description: 'Supervises Drive-Thru & boosts West Wing cash',
-    requiresEntityId: 'z3_hq_office',
-    maxCount: 1,
-    baseCost: 2400,
-    costMultiplier: 2.0,
-    incomePerSec: 140,
-    isManager: true,
-  },
-  {
-    key: 'z4_factory_staff',
-    zone: 4,
-    areaName: 'Zone 4 • Grand Tea Factory',
-    roleTitle: 'Factory Crate Loader',
-    description: 'Moves bottled tea crates from belt to cargo trucks',
-    requiresEntityId: 'z4_factory_shell',
-    maxCount: 3,
-    baseCost: 3500,
-    costMultiplier: 1.8,
-    incomePerSec: 210,
-  },
-  {
-    key: 'z4_hr_manager',
-    zone: 4,
-    areaName: 'Zone 4 • Grand Tea Factory',
-    roleTitle: 'Factory HR Manager',
-    description: 'Automates factory shifts & shipping ledger',
-    requiresEntityId: 'z4_truck_bay_1',
-    maxCount: 1,
-    baseCost: 9000,
-    costMultiplier: 2.0,
-    incomePerSec: 520,
-    isManager: true,
-  },
-  {
-    key: 'z5_stand_staff',
-    zone: 5,
-    areaName: 'Zone 5 • Bus Stand & Downtown',
-    roleTitle: 'Bus Stand & Mall Staff',
-    description: 'Serves commuter bus waves, Cinema & Mall guests',
-    requiresEntityId: 'z5_metro_kiosk',
-    maxCount: 4,
-    baseCost: 12000,
-    costMultiplier: 1.8,
-    incomePerSec: 650,
-  },
-  {
-    key: 'z5_hr_manager',
-    zone: 5,
-    areaName: 'Zone 5 • Bus Stand & Downtown',
-    roleTitle: 'Downtown HR Manager',
-    description: 'Oversees all Downtown retail branches',
-    requiresEntityId: 'z5_shopping_mall',
-    maxCount: 1,
-    baseCost: 35000,
-    costMultiplier: 2.0,
-    incomePerSec: 1850,
-    isManager: true,
-  },
-  {
-    key: 'z6_waterfront_staff',
-    zone: 6,
-    areaName: 'Zone 6 • Waterfront & Airport',
-    roleTitle: 'Landmark Operations Staff',
-    description: 'Runs Yacht Club, Stadium & Airport lounges',
-    requiresEntityId: 'z6_yacht_club',
-    maxCount: 4,
-    baseCost: 65000,
-    costMultiplier: 1.85,
-    incomePerSec: 3600,
-  },
-  {
-    key: 'z6_hq_accountant',
-    zone: 6,
-    areaName: 'Brew Headquarters (HQ)',
-    roleTitle: 'HQ Finance Accountant',
-    description: 'Works openly inside Brew HQ managing city accounts (+15% global staff cash each)',
-    requiresEntityId: 'z3_hq_office',
-    maxCount: 4,
-    baseCost: 4500,
-    costMultiplier: 2.2,
-    incomePerSec: 320,
-    isManager: true,
-  },
-];
+export const AREA_STAFF_CATALOG: AreaStaffDef[] = AREA_STAFF_ROLES;
 
 export const DAILY_MISSIONS: MissionDef[] = [
-  { id: 'm_serve_15', title: 'Serve 15 Fresh Orders', statKey: 'cupsServed', target: 15, cashReward: 150, starReward: 1 },
-  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', statKey: 'tablesCleaned', target: 5, cashReward: 220, starReward: 1 },
-  { id: 'm_hire_2', title: 'Hire 2 Staff Members', statKey: 'staffHired', target: 2, cashReward: 400, starReward: 2 },
-  { id: 'm_unlock_6', title: 'Unlock 6 City Properties', statKey: 'buildingsUnlocked', target: 6, cashReward: 1200, starReward: 2 },
-  { id: 'm_serve_75', title: 'Serve 75 Total Orders', statKey: 'cupsServed', target: 75, cashReward: 2500, starReward: 3 },
-  { id: 'm_cash_10k', title: 'Earn $10,000 Total Cash', statKey: 'cashEarned', target: 10000, cashReward: 3500, starReward: 3 },
-  { id: 'm_unlock_18', title: 'Own 18 City Landmarks', statKey: 'buildingsUnlocked', target: 18, cashReward: 25000, starReward: 5 },
+  { id: 'm_serve_15', title: 'Serve 15 Fresh Orders', statKey: 'cupsServed', target: 15, cashReward: 120, starReward: 1 },
+  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', statKey: 'tablesCleaned', target: 5, cashReward: 180, starReward: 1 },
+  { id: 'm_hire_2', title: 'Hire 2 Staff Members', statKey: 'staffHired', target: 2, cashReward: 320, starReward: 2 },
+  { id: 'm_unlock_7', title: 'Unlock 7 City Properties', statKey: 'buildingsUnlocked', target: 7, cashReward: 750, starReward: 2 },
+  { id: 'm_serve_75', title: 'Serve 75 Total Orders', statKey: 'cupsServed', target: 75, cashReward: 1600, starReward: 3 },
+  { id: 'm_cash_15k', title: 'Earn $15,000 Total Cash', statKey: 'cashEarned', target: 15000, cashReward: 2200, starReward: 3 },
+  { id: 'm_unlock_20', title: 'Own 20 City Landmarks', statKey: 'buildingsUnlocked', target: 20, cashReward: 18000, starReward: 5 },
 ];
 
 export function createDefaultExpansion(): ExpansionDataV1 {
+  const areaStaff: Record<string, number> = {};
+  for (const role of AREA_STAFF_ROLES) {
+    areaStaff[role.id] = 0;
+  }
   return {
-    version: 1,
+    version: 2,
     tableSpaceLevel: 0,
     scooterOwned: false,
-    areaStaff: {
-      z3_drivethru_staff: 0,
-      z3_hr_manager: 0,
-      z4_factory_staff: 0,
-      z4_hr_manager: 0,
-      z5_stand_staff: 0,
-      z5_hr_manager: 0,
-      z6_waterfront_staff: 0,
-      z6_hq_accountant: 0,
-    },
+    areaStaff,
     missionStats: {
       cupsServed: 0,
       tablesCleaned: 0,
@@ -198,32 +78,88 @@ export function createDefaultExpansion(): ExpansionDataV1 {
   };
 }
 
-export function getTableSpaceCost(level: number): number {
-  return Math.round(140 * Math.pow(1.75, level));
-}
-
-export function getTableLaneCapacity(level: number): number {
-  return 8 + level * 2;
-}
-
 export function getAreaStaffCost(def: AreaStaffDef, currentCount: number): number {
-  return Math.round(def.baseCost * Math.pow(def.costMultiplier, currentCount));
+  return Math.round(def.cost * Math.pow(1.85, currentCount));
 }
 
 export function getFameMultiplier(prestigeLevel: number): number {
-  return Math.pow(2, Math.max(0, prestigeLevel));
+  // Balanced Prestige growth: +50% per prestige level instead of exponential explosion
+  return 1 + Math.max(0, prestigeLevel) * 0.5;
 }
 
-export function getTotalAreaStaffIncome(areaStaff: Record<AreaStaffKey, number>): number {
-  let base = 0;
-  for (const def of AREA_STAFF_CATALOG) {
-    base += (areaStaff[def.key] ?? 0) * def.incomePerSec;
+export function getHQAccountantCount(areaStaff: Record<string, number>): number {
+  return areaStaff['staff_hq_accountant'] ?? 0;
+}
+
+export function hasZoneHRManager(zone: ZoneId, areaStaff: Record<string, number>): boolean {
+  if (zone <= 2) return (areaStaff['staff_z2_hr'] ?? 0) > 0;
+  if (zone === 3) return (areaStaff['staff_z3_hr'] ?? 0) > 0;
+  if (zone === 4) return (areaStaff['staff_z4_hr'] ?? 0) > 0;
+  if (zone === 5) return (areaStaff['staff_z5_hr'] ?? 0) > 0;
+  return (areaStaff['staff_city_hall'] ?? 0) > 0;
+}
+
+/**
+ * Real Tycoon Economy Formula:
+ * - Unlocked building without its own staff earns 25% base output.
+ * - Hiring that building's dedicated server/worker lifts it to 75% (+15% for extra worker).
+ * - Hiring that Zone's HR Manager brings it to 100% full efficiency.
+ * - Each Brew HQ Finance Accountant adds +8% global ledger boost (max +32%).
+ */
+export function computeManagedCityIncomePerSec(
+  unlockedIds: Set<string>,
+  areaStaff: Record<string, number>
+): { buildingIncome: number; staffIncome: number; totalBasePerSec: number; avgEfficiencyPct: number } {
+  let buildingIncome = 0;
+  let staffIncome = 0;
+  let trackedCount = 0;
+  let efficiencySum = 0;
+
+  for (const cfg of CITY_1_ENTITIES) {
+    if (!unlockedIds.has(cfg.id) || !cfg.passiveIncomePerSec) continue;
+
+    const matchingRoles = AREA_STAFF_ROLES.filter((r) => r.entityId === cfg.id && !r.isManager);
+    const hiredHere = matchingRoles.reduce((sum, r) => sum + (areaStaff[r.id] ?? 0), 0);
+    const hasHR = hasZoneHRManager(cfg.zone, areaStaff);
+
+    let eff = 0.25;
+    if (hiredHere > 0) eff = Math.min(0.9, 0.75 + (hiredHere - 1) * 0.15);
+    if (hasHR) eff = Math.max(eff, hiredHere > 0 ? 1.0 : 0.65);
+
+    buildingIncome += cfg.passiveIncomePerSec * eff;
+    trackedCount++;
+    efficiencySum += eff;
   }
-  const hqBoost = 1 + (areaStaff.z6_hq_accountant ?? 0) * 0.15;
+
+  for (const role of AREA_STAFF_ROLES) {
+    const count = areaStaff[role.id] ?? 0;
+    if (count > 0 && unlockedIds.has(role.entityId)) {
+      staffIncome += count * role.incomePerSec;
+    }
+  }
+
+  const hqBoost = 1 + Math.min(4, getHQAccountantCount(areaStaff)) * 0.08;
+  const totalBasePerSec = Math.round((buildingIncome + staffIncome) * hqBoost);
+  const avgEfficiencyPct = trackedCount > 0 ? Math.round((efficiencySum / trackedCount) * 100) : 100;
+
+  return {
+    buildingIncome: Math.round(buildingIncome),
+    staffIncome: Math.round(staffIncome),
+    totalBasePerSec,
+    avgEfficiencyPct,
+  };
+}
+
+export function getTotalAreaStaffIncome(areaStaff: Record<string, number>): number {
+  let base = 0;
+  for (const def of AREA_STAFF_ROLES) {
+    base += (areaStaff[def.id] ?? 0) * def.incomePerSec;
+  }
+  const hqBoost = 1 + Math.min(4, getHQAccountantCount(areaStaff)) * 0.08;
   return Math.round(base * hqBoost);
 }
 
-export function getTotalAreaStaffCount(areaStaff: Record<AreaStaffKey, number>): number {
+export function getTotalAreaStaffCount(areaStaff: Record<string, number>): number {
   return Object.values(areaStaff).reduce((sum, n) => sum + n, 0);
 }
 
@@ -233,8 +169,8 @@ export function calculateOfflineEarnings(
 ): { secondsAway: number; earned: number } | null {
   const secondsAway = Math.floor((Date.now() - savedAtMs) / 1000);
   if (secondsAway < 30 || incomePerSec <= 0) return null;
-  const cappedSeconds = Math.min(secondsAway, 8 * 3600); // Cap at 8 hours
-  const earned = Math.max(10, Math.round(cappedSeconds * incomePerSec * 0.5));
+  const cappedSeconds = Math.min(secondsAway, 8 * 3600);
+  const earned = Math.max(10, Math.round(cappedSeconds * incomePerSec * 0.35));
   return { secondsAway: cappedSeconds, earned };
 }
 
