@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { ZONE_CAMERAS, ZoneId } from '@/data/cities/city1-brew-city';
-import { CityBuilder, NextGoalInfo } from '@/engine/city/CityBuilder';
+import { CityBuilder, NextGoalInfo, TimeOfDayLabel } from '@/engine/city/CityBuilder';
 import { PlayerController, PlayerHudSnapshot } from '@/engine/player/PlayerController';
 import { AISystem, StaffHudSnapshot } from '@/engine/ai/AISystem';
 import {
@@ -27,8 +27,6 @@ import {
   ExpansionDataV1,
   getAreaStaffCost,
   getFameMultiplier,
-  getTableLaneCapacity,
-  getTableSpaceCost,
   getTotalAreaStaffCount,
   getTotalAreaStaffIncome,
   loadExpansion,
@@ -38,7 +36,6 @@ import {
 } from '@/engine/save/EmpireExpansionStore';
 import { audio } from '@/engine/audio/AudioManager';
 import { EffectsManager, RushHourSnapshot } from '@/engine/fx/EffectsManager';
-import { DayNightCycle, DayPhase } from '@/engine/fx/DayNightCycle';
 import VirtualJoystick from '@/components/VirtualJoystick';
 import UpgradeModal from '@/components/UpgradeModal';
 import HQStaffModal from '@/components/HQStaffModal';
@@ -53,10 +50,10 @@ export default function CityViewport() {
   const playerRef = useRef<PlayerController | null>(null);
   const aiRef = useRef<AISystem | null>(null);
   const effectsRef = useRef<EffectsManager | null>(null);
-  const dayNightRef = useRef<DayNightCycle | null>(null);
 
   const joystickRef = useRef({ x: 0, z: 0 });
   const modeRef = useRef<CameraMode>('play');
+  const dayPhaseRef = useRef<TimeOfDayLabel>('Day');
   const hrAutoOpenedRef = useRef(false);
   const hqAutoOpenedRef = useRef(false);
   const upgradesRef = useRef<UpgradeLevels>({ ...DEFAULT_UPGRADES });
@@ -78,7 +75,7 @@ export default function CityViewport() {
   const [activeZone, setActiveZone] = useState<ZoneId>(1);
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [dayPhase, setDayPhase] = useState<DayPhase>('Day');
+  const [dayPhase, setDayPhase] = useState<TimeOfDayLabel>('Day');
 
   const [hqStaffOpen, setHqStaffOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
@@ -130,12 +127,10 @@ export default function CityViewport() {
     setExpansion(next);
     saveExpansion(next);
 
-    // Push live expansion parameters into engines
-    aiRef.current?.setMaxStackPerProduct(getTableLaneCapacity(next.tableSpaceLevel));
     aiRef.current?.syncHiredAreaStaff(next.areaStaff);
     playerRef.current?.setFameMultiplier(getFameMultiplier(next.prestigeLevel));
     playerRef.current?.setExtraStaffPassive(getTotalAreaStaffIncome(next.areaStaff));
-    dayNightRef.current?.setTheme(next.activeCity);
+    cityRef.current?.setCityTheme(next.activeCity);
   }, []);
 
   const persistGame = useCallback(() => {
@@ -150,6 +145,11 @@ export default function CityViewport() {
     });
 
     const aiSnap = ai.getSnapshot();
+    const exp = expansionRef.current;
+    const hiredAreaIds = Object.entries(exp.areaStaff)
+      .filter(([, count]) => count > 0)
+      .map(([k]) => k);
+
     const ok = writeSave({
       saveVersion: CURRENT_SAVE_VERSION,
       savedAt: Date.now(),
@@ -158,9 +158,22 @@ export default function CityViewport() {
       padPaid: player.getPadPaidRecord(),
       servers: aiSnap.servers,
       cleaners: aiSnap.cleaners,
+      hqAccountants: exp.areaStaff.z6_hq_accountant ?? 0,
+      areaStaffIds: hiredAreaIds,
+      scooterUnlocked: exp.scooterOwned,
+      prestigeLevel: exp.prestigeLevel,
+      activeCity: exp.activeCity,
       upgrades: { ...upgradesRef.current },
+      missions: {
+        cupsServed: exp.missionStats.cupsServed,
+        tablesCleaned: exp.missionStats.tablesCleaned,
+        buildingsBought: exp.missionStats.buildingsUnlocked,
+        staffHired: exp.missionStats.staffHired,
+        claimedIds: [...exp.claimedMissions],
+        stars: exp.stars,
+      },
     });
-    saveExpansion(expansionRef.current);
+    saveExpansion(exp);
 
     if (ok) {
       const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -288,9 +301,6 @@ export default function CityViewport() {
     const city = new CityBuilder(scene);
     cityRef.current = city;
 
-    const dayNight = new DayNightCycle(scene, (phase) => setDayPhase(phase));
-    dayNightRef.current = dayNight;
-
     const effects = new EffectsManager(scene, {
       onRushChange: (snap) => setRush(snap),
       onBanner: (text) => setBanner(text),
@@ -361,11 +371,10 @@ export default function CityViewport() {
     const loadedExp = loadExpansion();
     expansionRef.current = loadedExp;
     setExpansion(loadedExp);
-    ai.setMaxStackPerProduct(getTableLaneCapacity(loadedExp.tableSpaceLevel));
     ai.syncHiredAreaStaff(loadedExp.areaStaff);
     player.setFameMultiplier(getFameMultiplier(loadedExp.prestigeLevel));
     player.setExtraStaffPassive(getTotalAreaStaffIncome(loadedExp.areaStaff));
-    dayNight.setTheme(loadedExp.activeCity);
+    city.setCityTheme(loadedExp.activeCity);
 
     const saved = loadSave();
     if (saved) {
@@ -385,11 +394,11 @@ export default function CityViewport() {
       upgradesRef.current = { ...saved.upgrades };
       setUpgrades({ ...saved.upgrades });
       player.restoreProgress(saved.cash, saved.padPaid, saved.upgrades);
+      ai.setMaxStackPerProduct(6 + saved.upgrades.tableSpace * 2);
 
       for (let i = 0; i < saved.servers; i++) ai.hireServer();
       for (let i = 0; i < saved.cleaners; i++) ai.hireCleaner();
 
-      // Calculate Offline Earnings Vault
       const baseRate =
         city.getOwnershipStats().passivePerSec + getTotalAreaStaffIncome(loadedExp.areaStaff);
       const totalRate = Math.round(baseRate * player.getEffectiveCashMultiplier());
@@ -542,8 +551,14 @@ export default function CityViewport() {
       const aiDt = effects.isRushActive() ? dt * 1.35 : dt;
       ai.update(aiDt);
       effects.update(dt);
-      dayNight.update(dt);
       city.update(dt);
+
+      const currentPhase = city.getTimeOfDay();
+      if (currentPhase !== dayPhaseRef.current) {
+        dayPhaseRef.current = currentPhase;
+        setDayPhase(currentPhase);
+      }
+
       renderer.render(scene, camera);
     };
 
@@ -562,7 +577,6 @@ export default function CityViewport() {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      dayNight.dispose();
       effects.dispose();
       city.dispose();
       renderer.dispose();
@@ -607,25 +621,13 @@ export default function CityViewport() {
     upgradesRef.current = nextLevels;
     setUpgrades(nextLevels);
     player.applyUpgradeLevels(nextLevels);
+
+    if (id === 'tableSpace') {
+      aiRef.current?.setMaxStackPerProduct(6 + nextLevels.tableSpace * 2);
+    }
+
     audio.playUpgradeChime();
     setBanner(`UPGRADED ${cfg.name.toUpperCase()} TO LV.${currentLv + 1}!`);
-    persistGame();
-  };
-
-  const handleBuyTableSpace = () => {
-    const player = playerRef.current;
-    if (!player) return;
-    const lv = expansionRef.current.tableSpaceLevel;
-    if (lv >= 10) return;
-    const cost = getTableSpaceCost(lv);
-    if (!player.spendCash(cost)) {
-      audio.playError();
-      setBanner(`NEED ${formatMoney(cost)} FOR COUNTER TABLE SPACE`);
-      return;
-    }
-    updateExpansionState((prev) => ({ ...prev, tableSpaceLevel: prev.tableSpaceLevel + 1 }));
-    audio.playUpgradeChime();
-    setBanner(`COUNTER SPACE UPGRADED: ${getTableLaneCapacity(lv + 1)} ITEMS PER LANE!`);
     persistGame();
   };
 
@@ -738,6 +740,7 @@ export default function CityViewport() {
     cityRef.current?.resetToActOne();
     playerRef.current?.reset(250);
     aiRef.current?.reset();
+    aiRef.current?.setMaxStackPerProduct(8);
 
     updateExpansionState((prev) => ({
       ...createDefaultExpansion(),
@@ -767,13 +770,13 @@ export default function CityViewport() {
     setExpansion(fresh);
     goalPanRef.current.active = false;
     cityRef.current?.resetToActOne();
+    cityRef.current?.setCityTheme('brew-city');
     playerRef.current?.reset(50);
     playerRef.current?.setFameMultiplier(1);
     playerRef.current?.setExtraStaffPassive(0);
     aiRef.current?.reset();
     aiRef.current?.setMaxStackPerProduct(8);
     aiRef.current?.syncHiredAreaStaff(fresh.areaStaff);
-    dayNightRef.current?.setTheme('brew-city');
     effectsRef.current?.reset();
     setHqStaffOpen(false);
     setUpgradesOpen(false);
@@ -862,7 +865,13 @@ export default function CityViewport() {
           {/* Action Buttons */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-1">
             <button
-              onClick={() => dayNightRef.current?.skipToNextPhase()}
+              onClick={() => {
+                const nextPhase = cityRef.current?.cycleTimeOfDay();
+                if (nextPhase) {
+                  dayPhaseRef.current = nextPhase;
+                  setDayPhase(nextPhase);
+                }
+              }}
               className="rounded-lg bg-indigo-900/90 px-2 py-1.5 text-[11px] font-bold text-amber-200 shadow hover:bg-indigo-800"
               title="Tap to change Time of Day"
             >
@@ -1065,12 +1074,10 @@ export default function CityViewport() {
         open={upgradesOpen}
         cash={hud.cash}
         levels={upgrades}
-        tableSpaceLevel={expansion.tableSpaceLevel}
         scooterOwned={expansion.scooterOwned}
         scooterActive={hud.scooterActive}
         lastSavedText={lastSavedText}
         onBuyUpgrade={handleBuyUpgrade}
-        onBuyTableSpace={handleBuyTableSpace}
         onBuyOrToggleScooter={handleBuyOrToggleScooter}
         onSaveNow={() => {
           persistGame();
