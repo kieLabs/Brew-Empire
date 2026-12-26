@@ -6,8 +6,10 @@ import {
   CITY_THEMES,
   CityEntityConfig,
   CityThemeId,
+  PrefabType,
   ZoneId,
 } from '@/data/cities/city1-brew-city';
+import { NewBusinessPrefabType } from '@/data/businesses/four-new-businesses';
 import { MaterialLibrary } from './Materials';
 import {
   AnimatedRefs,
@@ -15,6 +17,7 @@ import {
   buildUnlockedPrefab,
   BuiltEntity,
 } from './Prefabs';
+import { buildNewBusinessPrefab } from './BusinessPrefabs';
 
 export type TimeOfDayLabel = 'Day' | 'Sunset' | 'Night' | 'Dawn';
 
@@ -62,6 +65,10 @@ function fmtShortMoney(n: number): string {
   return `$${Math.floor(n).toLocaleString()}`;
 }
 
+function isNewBusinessPrefab(p: PrefabType): p is NewBusinessPrefabType {
+  return p === 'timber_furniture' || p === 'restaurant_lodge' || p === 'city_hospital' || p === 'mega_mall';
+}
+
 export class CityBuilder {
   public readonly scene: THREE.Scene;
   public readonly mats = new MaterialLibrary();
@@ -104,7 +111,7 @@ export class CityBuilder {
 
   private setupAtmosphere() {
     this.scene.background = this.skyColor;
-    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.0028);
+    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.0025);
 
     this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0xfef3c7, 1.0);
     this.scene.add(this.hemiLight);
@@ -192,12 +199,12 @@ export class CityBuilder {
   }
 
   private buildTerrainAndOcean() {
-    // Extended land covering both North Waterfront (-190) AND Front/Southside Plaza (+85)
+    // Extended land covering North Waterfront (-190) to South Business District (+115)
     this.landMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(260, 1, 285),
+      new THREE.BoxGeometry(270, 1, 310),
       new THREE.MeshLambertMaterial({ color: CITY_PALETTE.parkGrass })
     );
-    this.landMesh.position.set(0, -0.5, -52.5);
+    this.landMesh.position.set(0, -0.5, -38);
     this.scene.add(this.landMesh);
 
     const promenade = new THREE.Mesh(new THREE.BoxGeometry(176, 0.24, 40), this.mats.sidewalk);
@@ -222,10 +229,23 @@ export class CityBuilder {
     z1Pad.position.set(0, 0.04, 3);
     this.scene.add(z1Pad);
 
-    // NEW: Front / Southside Market Plaza Promenade right across Brew Street!
+    // Front Southside Plazas (Central + Timber West + Restaurant & Lodge East)
     const southPlaza = new THREE.Mesh(new THREE.BoxGeometry(84, 0.2, 30), this.mats.sidewalk);
     southPlaza.position.set(0, 0.03, 35);
     this.scene.add(southPlaza);
+
+    const timberPad = new THREE.Mesh(new THREE.BoxGeometry(30, 0.2, 29), this.mats.sidewalk);
+    timberPad.position.set(-66, 0.03, 35);
+    this.scene.add(timberPad);
+
+    const lodgePad = new THREE.Mesh(new THREE.BoxGeometry(30, 0.2, 29), this.mats.sidewalk);
+    lodgePad.position.set(66, 0.03, 35);
+    this.scene.add(lodgePad);
+
+    // Outer South District Sidewalk (City Hospital & Multi-Shop Mega Mall)
+    const outerSouthPad = new THREE.Mesh(new THREE.BoxGeometry(96, 0.2, 29), this.mats.sidewalk);
+    outerSouthPad.position.set(0, 0.03, 73);
+    this.scene.add(outerSouthPad);
 
     // Downtown Grand Avenue Sidewalks & Median
     [-11, 11].forEach((sx) => {
@@ -263,13 +283,20 @@ export class CityBuilder {
       }
     });
 
-    // Crosswalks connecting Starting Cart to Front Southside Plaza & Downtown
     const stripeGeo = new THREE.BoxGeometry(0.65, 0.05, 3.2);
     [
+      [-66, 15],
       [-24, 15],
       [0, 15],
       [24, 15],
+      [66, 15],
+      [-66, 54],
+      [-26, 54],
       [0, 54],
+      [26, 54],
+      [66, 54],
+      [-26, 91],
+      [26, 91],
       [-5.5, -36],
       [5.5, -36],
       [0, -130],
@@ -285,13 +312,13 @@ export class CityBuilder {
   private buildInstancedProps() {
     const treePositions: [number, number][] = [];
     for (let z = -120; z <= -46; z += 11) treePositions.push([0, z]);
-    for (let x = -78; x <= 78; x += 13) {
-      treePositions.push([x, 62]); // Moved South to open Front Plaza!
+    for (let x = -90; x <= 90; x += 14) {
+      treePositions.push([x, 100]); // Clear of Hospital & Mega Mall
       treePositions.push([x, -30.5]);
     }
-    for (let z = -124; z <= 56; z += 14) {
-      treePositions.push([-78, z]);
-      treePositions.push([78, z]);
+    for (let z = -124; z <= 94; z += 15) {
+      treePositions.push([-94, z]);
+      treePositions.push([94, z]);
     }
 
     const count = treePositions.length;
@@ -318,10 +345,11 @@ export class CityBuilder {
     this.scene.add(trunkMesh, crown1, crown2);
 
     const lampPositions: [number, number][] = [];
-    for (let x = -66; x <= 66; x += 16) {
+    for (let x = -78; x <= 78; x += 18) {
       lampPositions.push([x, 9.4]);
-      lampPositions.push([x, 20.6]); // Southside Brew Street lamps
-      lampPositions.push([x, 49.4]); // South Promenade lamps
+      lampPositions.push([x, 20.6]);
+      lampPositions.push([x, 49.4]);
+      lampPositions.push([x, 86.5]);
       lampPositions.push([x, -124.5]);
     }
     for (let z = -118; z <= -46; z += 18) {
@@ -374,11 +402,13 @@ export class CityBuilder {
     };
 
     const routes: Array<{ x: number; z: number; axis: 'x' | 'z'; speed: number; min: number; max: number }> = [
-      { x: -60, z: 12.6, axis: 'x', speed: 8.5, min: -84, max: 84 },
-      { x: 15, z: 12.6, axis: 'x', speed: 7.5, min: -84, max: 84 },
-      { x: 45, z: 17.4, axis: 'x', speed: -8.0, min: -84, max: 84 },
-      { x: -35, z: 52.2, axis: 'x', speed: 8.0, min: -84, max: 84 },
-      { x: 35, z: 55.8, axis: 'x', speed: -8.0, min: -84, max: 84 },
+      { x: -60, z: 12.6, axis: 'x', speed: 8.5, min: -92, max: 92 },
+      { x: 15, z: 12.6, axis: 'x', speed: 7.5, min: -92, max: 92 },
+      { x: 45, z: 17.4, axis: 'x', speed: -8.0, min: -92, max: 92 },
+      { x: -35, z: 52.2, axis: 'x', speed: 8.0, min: -92, max: 92 },
+      { x: 35, z: 55.8, axis: 'x', speed: -8.0, min: -92, max: 92 },
+      { x: -45, z: 89.2, axis: 'x', speed: 8.5, min: -92, max: 92 },
+      { x: 45, z: 92.8, axis: 'x', speed: -8.5, min: -92, max: 92 },
       { x: -30, z: -34.2, axis: 'x', speed: 8.0, min: -68, max: 68 },
       { x: 30, z: -37.8, axis: 'x', speed: -7.5, min: -68, max: 68 },
       { x: 5.5, z: -55, axis: 'z', speed: -8.5, min: -124, max: -41 },
@@ -395,18 +425,15 @@ export class CityBuilder {
     });
   }
 
-  // Real Tycoon Colliders: counters, brew carts & building back/side walls stay solid while open fronts stay walkable
   public rebuildSolidColliders() {
     this.cachedColliders.length = 0;
 
-    // Zone 1 Core Stations
     this.cachedColliders.push(
-      { minX: -5.9, maxX: -2.1, minZ: 0.8, maxZ: 3.2 }, // Tea Cart
-      { minX: -2.2, maxX: 2.2, minZ: 5.3, maxZ: 6.7 },  // Front Counter
-      { minX: -7.6, maxX: -6.4, minZ: 1.4, maxZ: 2.6 }  // Trash Bin
+      { minX: -5.9, maxX: -2.1, minZ: 0.8, maxZ: 3.2 },
+      { minX: -2.2, maxX: 2.2, minZ: 5.3, maxZ: 6.7 },
+      { minX: -7.6, maxX: -6.4, minZ: 1.4, maxZ: 2.6 }
     );
 
-    // Add thin solid back-walls for unlocked cutaway rooms so players don't clip through walls
     this.entities.forEach((ent) => {
       if (!ent.unlocked) return;
       const [px, , pz] = ent.config.position;
@@ -416,16 +443,32 @@ export class CityBuilder {
         ent.config.prefab === 'cafe_shell' ||
         ent.config.prefab === 'hq_office' ||
         ent.config.prefab === 'factory_shell' ||
-        ent.config.prefab === 'merger_shop'
+        ent.config.prefab === 'merger_shop' ||
+        isNewBusinessPrefab(ent.config.prefab)
       ) {
-        // Solid Back Wall (North side -d/2)
+        // Solid North Back Wall
         this.cachedColliders.push({
           minX: px - w / 2,
           maxX: px + w / 2,
           minZ: pz - d / 2 - 0.3,
           maxZ: pz - d / 2 + 0.5,
         });
-      } else if (ent.config.prefab === 'iced_tea_bar' || ent.config.prefab === 'pastry_oven' || ent.config.prefab === 'hr_desk') {
+      }
+
+      // Solid Serving Counters inside the 4 new businesses
+      if (ent.config.prefab === 'timber_furniture') {
+        this.cachedColliders.push({ minX: -72.2, maxX: -63.8, minZ: 36.4, maxZ: 38.0 });
+      } else if (ent.config.prefab === 'restaurant_lodge') {
+        this.cachedColliders.push({ minX: 57.8, maxX: 66.2, minZ: 36.4, maxZ: 38.0 });
+      } else if (ent.config.prefab === 'city_hospital') {
+        this.cachedColliders.push({ minX: -35.2, maxX: -26.8, minZ: 73.4, maxZ: 75.0 });
+      } else if (ent.config.prefab === 'mega_mall') {
+        this.cachedColliders.push({ minX: 18.9, maxX: 30.1, minZ: 73.4, maxZ: 75.0 });
+      } else if (
+        ent.config.prefab === 'iced_tea_bar' ||
+        ent.config.prefab === 'pastry_oven' ||
+        ent.config.prefab === 'hr_desk'
+      ) {
         this.cachedColliders.push({
           minX: px - w / 2,
           maxX: px + w / 2,
@@ -610,7 +653,9 @@ export class CityBuilder {
       if (cfg.rotationY) root.rotation.y = cfg.rotationY;
 
       const lockedGroup = buildLockedSilhouette(cfg, this.mats);
-      const unlockedGroup = buildUnlockedPrefab(cfg, this.mats, this.animRefs);
+      const unlockedGroup = isNewBusinessPrefab(cfg.prefab)
+        ? buildNewBusinessPrefab(cfg.prefab, cfg.size, cfg.signText, this.mats)
+        : buildUnlockedPrefab(cfg, this.mats, this.animRefs);
       const startUnlocked = Boolean(cfg.startUnlocked);
 
       lockedGroup.visible = !startUnlocked;
