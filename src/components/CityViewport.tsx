@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { AREA_STAFF_ROLES, ZONE_CAMERAS, ZoneId } from '@/data/cities/city1-brew-city';
+import { INTERACTIVE_BUSINESSES } from '@/data/businesses/four-new-businesses';
 import { CityBuilder, NextGoalInfo, TimeOfDayLabel } from '@/engine/city/CityBuilder';
 import { PlayerController, PlayerHudSnapshot } from '@/engine/player/PlayerController';
 import { AISystem, StaffHudSnapshot } from '@/engine/ai/AISystem';
+import { InteractiveBusinessEngine } from '@/engine/ai/InteractiveBusinessEngine';
 import {
   clearSave,
   CURRENT_SAVE_VERSION,
@@ -54,11 +56,23 @@ const CAMERA_ANGLES: Record<CameraAngleId, { label: string; height: number; dist
 };
 const ANGLE_ORDER: CameraAngleId[] = ['iso', 'low', 'high'];
 
+// Filter out 4-business interactive staff from AISystem so InteractiveBusinessEngine handles them exclusively (zero duplicates!)
+function filterNonInteractiveStaff(areaStaff: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const role of AREA_STAFF_ROLES) {
+    if (!role.interactiveBusinessId && areaStaff[role.id]) {
+      out[role.id] = areaStaff[role.id];
+    }
+  }
+  return out;
+}
+
 export default function CityViewport() {
   const mountRef = useRef<HTMLDivElement>(null);
   const cityRef = useRef<CityBuilder | null>(null);
   const playerRef = useRef<PlayerController | null>(null);
   const aiRef = useRef<AISystem | null>(null);
+  const bizRef = useRef<InteractiveBusinessEngine | null>(null);
   const effectsRef = useRef<EffectsManager | null>(null);
 
   const joystickRef = useRef({ x: 0, z: 0 });
@@ -136,7 +150,7 @@ export default function CityViewport() {
     maxLaneStack: 6,
     nextServerRoleLabel: 'Cashier (Sells at Counter)',
   });
-  const [stats, setStats] = useState({ unlocked: 4, total: 39, percent: 10, passivePerSec: 0 });
+  const [stats, setStats] = useState({ unlocked: 4, total: 43, percent: 9, passivePerSec: 0 });
   const [banner, setBanner] = useState('BREW EMPIRE — DRAG ANYWHERE TO PLAY');
 
   const pushManagedIncome = useCallback((ids: Set<string>, exp: ExpansionDataV1) => {
@@ -151,7 +165,8 @@ export default function CityViewport() {
       setExpansion(next);
       saveExpansion(next);
 
-      aiRef.current?.syncHiredAreaStaff(next.areaStaff);
+      aiRef.current?.syncHiredAreaStaff(filterNonInteractiveStaff(next.areaStaff));
+      bizRef.current?.syncHiredStaff(next.areaStaff);
       playerRef.current?.setFameMultiplier(getFameMultiplier(next.prestigeLevel));
       cityRef.current?.setCityTheme(next.activeCity);
       pushManagedIncome(unlockedIdsRef.current, next);
@@ -231,6 +246,7 @@ export default function CityViewport() {
       }
     }
     aiRef.current?.syncAreaWorkers();
+    bizRef.current?.syncHiredStaff(expansionRef.current.areaStaff);
     aiRef.current?.emitStaffHud();
   }, [pushManagedIncome, updateExpansionState]);
 
@@ -275,12 +291,14 @@ export default function CityViewport() {
     }));
 
     const goal = city.getNextBuyableEntity();
+    const actors = [...ai.getMiniMapActors(), ...(bizRef.current?.getMiniMapActors() ?? [])];
+
     return {
       playerX: player.root.position.x,
       playerZ: player.root.position.z,
       playerRotY: player.root.rotation.y,
       entities,
-      actors: ai.getMiniMapActors(),
+      actors,
       nextGoal: goal ? { x: goal.padWorldPos.x, z: goal.padWorldPos.z } : null,
     };
   }, []);
@@ -324,7 +342,7 @@ export default function CityViewport() {
     if (!container) return;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 560);
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 580);
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -399,11 +417,32 @@ export default function CityViewport() {
     aiRef.current = ai;
     player.attachAI(ai);
 
+    // Attach 4 New Interactive Businesses Engine (Timber, Lodge, Hospital, Mega Mall)
+    const biz = new InteractiveBusinessEngine(city, {
+      onSpawnCash: (pos, amount) => {
+        const boosted = Math.max(1, Math.round(amount * player.getEffectiveCashMultiplier()));
+        player.spawnCashBill(pos, boosted);
+      },
+      onOrderServed: () => {
+        expansionRef.current = {
+          ...expansionRef.current,
+          missionStats: {
+            ...expansionRef.current.missionStats,
+            cupsServed: expansionRef.current.missionStats.cupsServed + 1,
+          },
+        };
+      },
+      onBanner: (text) => setBanner(text),
+    });
+    bizRef.current = biz;
+    player.attachBusinesses(biz);
+
     // Restore Expansion + Core Save on Boot
     const loadedExp = loadExpansion();
     expansionRef.current = loadedExp;
     setExpansion(loadedExp);
-    ai.syncHiredAreaStaff(loadedExp.areaStaff);
+    ai.syncHiredAreaStaff(filterNonInteractiveStaff(loadedExp.areaStaff));
+    biz.syncHiredStaff(loadedExp.areaStaff);
     player.setFameMultiplier(getFameMultiplier(loadedExp.prestigeLevel));
     city.setCityTheme(loadedExp.activeCity);
 
@@ -426,10 +465,13 @@ export default function CityViewport() {
       upgradesRef.current = { ...saved.upgrades };
       setUpgrades({ ...saved.upgrades });
       player.restoreProgress(saved.cash, saved.padPaid, saved.upgrades);
-      ai.setMaxStackPerProduct(6 + saved.upgrades.tableSpace * 2);
+      const laneCap = 6 + saved.upgrades.tableSpace * 2;
+      ai.setMaxStackPerProduct(laneCap);
+      biz.setMaxStackPerProduct(laneCap);
 
       for (let i = 0; i < saved.servers; i++) ai.hireServer();
       for (let i = 0; i < saved.cleaners; i++) ai.hireCleaner();
+      biz.syncHiredStaff(loadedExp.areaStaff);
 
       const ids = new Set<string>();
       city.entities.forEach((e) => {
@@ -491,8 +533,8 @@ export default function CityViewport() {
       const dy = e.clientY - lastPos.y;
       lastPos = { x: e.clientX, y: e.clientY };
       const panSpeed = 0.08 * zoomRef.current;
-      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -85, 85);
-      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -175, 68);
+      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -95, 95);
+      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -175, 100);
     };
 
     const onPointerUp = () => {
@@ -505,7 +547,6 @@ export default function CityViewport() {
       desiredZoomRef.current = THREE.MathUtils.clamp(desiredZoomRef.current + e.deltaY * 0.001, minZ, maxZ);
     };
 
-    // 2-Finger Mobile Pinch-to-Zoom Support
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -599,8 +640,8 @@ export default function CityViewport() {
         goalPanRef.current.active = false;
         player.update(dt, 0, 0);
         const pan = 32 * zoomRef.current * Math.min(dt, 0.05);
-        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -85, 85);
-        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 68);
+        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -95, 95);
+        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 100);
       }
 
       const targetZoom = goalPanRef.current.active ? goalPanRef.current.zoom : desiredZoomRef.current;
@@ -621,6 +662,7 @@ export default function CityViewport() {
 
       const aiDt = effects.isRushActive() ? dt * 1.25 : dt;
       ai.update(aiDt);
+      biz.update(aiDt);
       effects.update(dt);
       city.update(dt);
 
@@ -711,7 +753,9 @@ export default function CityViewport() {
     player.applyUpgradeLevels(nextLevels);
 
     if (id === 'tableSpace') {
-      aiRef.current?.setMaxStackPerProduct(6 + nextLevels.tableSpace * 2);
+      const nextCap = 6 + nextLevels.tableSpace * 2;
+      aiRef.current?.setMaxStackPerProduct(nextCap);
+      bizRef.current?.setMaxStackPerProduct(nextCap);
     }
 
     audio.playUpgradeChime();
@@ -829,6 +873,8 @@ export default function CityViewport() {
     playerRef.current?.reset(150);
     aiRef.current?.reset();
     aiRef.current?.setMaxStackPerProduct(6);
+    bizRef.current?.reset();
+    bizRef.current?.setMaxStackPerProduct(6);
 
     updateExpansionState((prev) => ({
       ...createDefaultExpansion(),
@@ -864,7 +910,10 @@ export default function CityViewport() {
     playerRef.current?.setManagedIncomePerSec(0);
     aiRef.current?.reset();
     aiRef.current?.setMaxStackPerProduct(6);
-    aiRef.current?.syncHiredAreaStaff(fresh.areaStaff);
+    aiRef.current?.syncHiredAreaStaff(filterNonInteractiveStaff(fresh.areaStaff));
+    bizRef.current?.reset();
+    bizRef.current?.setMaxStackPerProduct(6);
+    bizRef.current?.syncHiredStaff(fresh.areaStaff);
     effectsRef.current?.reset();
     setHqStaffOpen(false);
     setUpgradesOpen(false);
@@ -887,6 +936,21 @@ export default function CityViewport() {
     setBanner(cam.name.toUpperCase());
   };
 
+  const visitLocation = (x: number, z: number, label: string, teleportPlayer: boolean) => {
+    if (teleportPlayer) {
+      playerRef.current?.teleportTo(x, z);
+      setMode('play');
+      desiredTargetRef.current.set(x, 0, z);
+      desiredZoomRef.current = 0.95;
+      setBanner(`ARRIVED AT ${label.toUpperCase()}`);
+    } else {
+      setMode('map');
+      desiredTargetRef.current.set(x, 0, z);
+      desiredZoomRef.current = 1.35;
+      setBanner(`PREVIEWING ${label.toUpperCase()} — BUY PAD READY`);
+    }
+  };
+
   const fameMult = getFameMultiplier(expansion.prestigeLevel);
   const effectiveMult = hud.cashMultiplier * fameMult * (rush.active ? 2 : 1);
   const managed = computeManagedCityIncomePerSec(unlockedSet, expansion.areaStaff);
@@ -903,7 +967,6 @@ export default function CityViewport() {
   const nextGoalPct = nextGoal && nextGoal.cost > 0 ? Math.round((nextGoalPaid / nextGoal.cost) * 100) : 0;
   const activePadPct = hud.activePad ? Math.round((hud.activePad.paid / hud.activePad.cost) * 100) : 0;
 
-  // On-Site roles for the building the player is currently standing near
   const nearbySiteRoles = hud.nearbySite
     ? AREA_STAFF_ROLES.filter((r) => r.entityId === hud.nearbySite!.entityId)
     : [];
@@ -1093,7 +1156,6 @@ export default function CityViewport() {
       {/* Bottom-Left Controls: Camera Zoom/Angle + Scooter */}
       {!anyModalOpen && (
         <div className="fixed bottom-3 left-3 z-20 flex flex-col items-start gap-1.5">
-          {/* Camera Zoom (Near/Far) & Angle Switcher */}
           <div className="flex items-center gap-1 rounded-xl border border-white/35 bg-slate-900/85 p-1 text-white shadow-xl backdrop-blur">
             <button
               onClick={() => adjustZoom(-0.2)}
@@ -1118,7 +1180,6 @@ export default function CityViewport() {
             </button>
           </div>
 
-          {/* Scooter Quick Button */}
           {mode === 'play' && (
             <button
               onClick={handleBuyOrToggleScooter}
@@ -1163,7 +1224,7 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* On-Site Quick Staff Hire Card when standing near any unlocked building */}
+      {/* On-Site Quick Staff Hire Card when standing inside/near any unlocked building */}
       {mode === 'play' && !anyModalOpen && !hud.activePad && hud.nearbySite && nearbyHasUnmaxed && (
         <div className="fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-sky-400/70 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
           <div className="mb-1.5 flex items-center justify-between">
@@ -1187,7 +1248,7 @@ export default function CityViewport() {
                       {role.roleTitle} ({count}/{role.maxCount})
                     </div>
                     <div className="text-[10px] font-semibold text-emerald-300">
-                      +{formatMoney(role.incomePerSec)}/s &bull; Boosts area profit
+                      +{formatMoney(role.incomePerSec)}/s &bull; Auto-runs branch
                     </div>
                   </div>
                   <button
@@ -1339,22 +1400,56 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* Bottom Act Navigator (Full Map Mode) */}
+      {/* Bottom Navigator (Full Map Mode: Acts 1-6 + Fast-Travel to Tea Cart & 4 New Businesses) */}
       {mode === 'map' && (
-        <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap justify-center gap-1.5 rounded-2xl bg-slate-900/85 p-2 shadow-xl backdrop-blur">
-          {([1, 2, 3, 4, 5, 6] as ZoneId[]).map((z) => (
+        <div className="fixed bottom-3 left-1/2 z-20 flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-1.5 rounded-2xl bg-slate-900/90 p-2 shadow-2xl backdrop-blur">
+          <div className="flex flex-wrap justify-center gap-1">
+            {([1, 2, 3, 4, 5, 6] as ZoneId[]).map((z) => (
+              <button
+                key={z}
+                onClick={() => jumpToZone(z)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  activeZone === z
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                Act {z}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-1 border-t border-slate-700/80 pt-1.5">
             <button
-              key={z}
-              onClick={() => jumpToZone(z)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                activeZone === z
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
+              onClick={() => visitLocation(0, 3.6, 'Street Tea Cart', true)}
+              className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-600"
             >
-              Act {z}
+              Go: Tea Cart
             </button>
-          ))}
+            {INTERACTIVE_BUSINESSES.map((b) => {
+              const owned = unlockedSet.has(b.id);
+              return (
+                <button
+                  key={b.id}
+                  onClick={() =>
+                    visitLocation(
+                      b.counterStandPos[0],
+                      owned ? b.counterStandPos[1] : b.entityPos[2] + 12,
+                      b.name,
+                      owned
+                    )
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
+                    owned
+                      ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                      : 'bg-slate-800 text-amber-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {owned ? `Go: ${b.shortName}` : `View: ${b.shortName}`}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
