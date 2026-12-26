@@ -1,3 +1,9 @@
+import {
+  FOUR_BUSINESS_ENTITIES,
+  FOUR_BUSINESS_STAFF,
+  NewBusinessPrefabType,
+} from '@/data/businesses/four-new-businesses';
+
 export type ZoneId = 1 | 2 | 3 | 4 | 5 | 6;
 export type CityThemeId = 'brew-city' | 'neon-harbor';
 
@@ -33,7 +39,8 @@ export type PrefabType =
   | 'brew_tower_hq'
   | 'golden_cup'
   | 'airport'
-  | 'world_portal';
+  | 'world_portal'
+  | NewBusinessPrefabType;
 
 export interface CityEntityConfig {
   id: string;
@@ -76,6 +83,8 @@ export interface AreaStaffConfig {
   stationary?: boolean;
   isManager?: boolean;
   isAccountant?: boolean;
+  interactiveBusinessId?: string;
+  interactiveRole?: 'cashier' | 'runner' | 'hr';
 }
 
 export const CITY_PALETTE = {
@@ -127,22 +136,26 @@ export const CITY_THEMES: Record<
 
 export const ZONE_CAMERAS: Record<ZoneId, { name: string; target: [number, number, number]; zoom: number }> = {
   1: { name: 'Act 1: Street Cart & Front Plaza', target: [0, 0, 14], zoom: 1.1 },
-  2: { name: 'Act 2: Corner Cafe & Tea Garden', target: [0, 0, -14], zoom: 1.35 },
-  3: { name: 'Act 3: Drive-Thru, HQ & Bus Hub', target: [-34, 0, -8], zoom: 1.55 },
-  4: { name: 'Act 4: Grand Tea Factory', target: [40, 0, -14], zoom: 1.6 },
+  2: { name: 'Act 2: Cafe, Garden & Timber Mart', target: [-16, 0, 10], zoom: 1.45 },
+  3: { name: 'Act 3: Drive-Thru, HQ & Lodge', target: [0, 0, 20], zoom: 1.75 },
+  4: { name: 'Act 4: Factory, Hospital & Mega Mall', target: [0, 0, 62], zoom: 1.9 },
   5: { name: 'Act 5: Downtown Avenue', target: [0, 0, -82], zoom: 2.35 },
   6: { name: 'Act 6: Waterfront Skyline', target: [0, 0, -155], zoom: 2.75 },
 };
 
 export const CITY_ROADS: RoadSegment[] = [
   // Main horizontal avenues
-  { id: 'brew_street', x: 0, z: 15, width: 176, depth: 10, dashesAxis: 'x' },
-  { id: 'south_promenade_road', x: 0, z: 54, width: 176, depth: 8, dashesAxis: 'x' },
+  { id: 'brew_street', x: 0, z: 15, width: 196, depth: 10, dashesAxis: 'x' },
+  { id: 'south_promenade_road', x: 0, z: 54, width: 196, depth: 8, dashesAxis: 'x' },
+  { id: 'south_outer_ave', x: 0, z: 91, width: 196, depth: 8, dashesAxis: 'x' },
   { id: 'midtown_crossroad', x: 0, z: -36, width: 148, depth: 8, dashesAxis: 'x' },
   { id: 'skyline_drive', x: 0, z: -130, width: 176, depth: 10, dashesAxis: 'x' },
-  // Frontside South connectors
+  // Frontside & South Business District connectors
   { id: 'south_west_link', x: -46, z: 34.5, width: 6, depth: 33, dashesAxis: 'z' },
   { id: 'south_east_link', x: 46, z: 34.5, width: 6, depth: 33, dashesAxis: 'z' },
+  { id: 'south_center_avenue', x: 0, z: 72.5, width: 6, depth: 31, dashesAxis: 'z' },
+  { id: 'south_far_west_link', x: -86, z: 53, width: 6, depth: 70, dashesAxis: 'z' },
+  { id: 'south_far_east_link', x: 86, z: 53, width: 6, depth: 70, dashesAxis: 'z' },
   // Downtown Grand Avenue
   { id: 'grand_ave_west', x: -5.5, z: -82.5, width: 5, depth: 85, dashesAxis: 'z' },
   { id: 'grand_ave_east', x: 5.5, z: -82.5, width: 5, depth: 85, dashesAxis: 'z' },
@@ -153,7 +166,7 @@ export const CITY_ROADS: RoadSegment[] = [
   { id: 'freight_lane', x: 61, z: -11, width: 6, depth: 44, dashesAxis: 'z' },
 ];
 
-// Dedicated per-building hireable staff, HR Managers & Brew HQ Finance Accountants
+// Dedicated per-building hireable staff, HR Managers, HQ Accountants + 4 New Business Staff
 export const AREA_STAFF_ROLES: AreaStaffConfig[] = [
   // ---- FRONT / SOUTHSIDE PLAZA ----
   {
@@ -596,9 +609,12 @@ export const AREA_STAFF_ROLES: AreaStaffConfig[] = [
     boxColor: CITY_PALETTE.goldBright,
     isManager: true,
   },
+
+  // ---- 4 NEW INTERACTIVE BUSINESSES (Timber, Restaurant & Lodge, Hospital, Mega Mall) ----
+  ...FOUR_BUSINESS_STAFF,
 ];
 
-// Balanced Tycoon Progression: Realistic ROI curve (no instant millionaire exploits)
+// Full City Entity List (Original 6 Zones + 4 New Interactive Businesses)
 export const CITY_1_ENTITIES: CityEntityConfig[] = [
   // ================= ZONE 1: STREET TEA CART & FRONT KIOSK =================
   {
@@ -1040,4 +1056,7 @@ export const CITY_1_ENTITIES: CityEntityConfig[] = [
     size: [8, 6, 4],
     signText: 'CITY 2: NEON HARBOR',
   },
+
+  // ================= 4 NEW INTERACTIVE BUSINESSES =================
+  ...FOUR_BUSINESS_ENTITIES,
 ];
