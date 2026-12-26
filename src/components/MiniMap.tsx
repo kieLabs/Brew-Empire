@@ -35,7 +35,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
 
     const draw = (now: number) => {
       rafId = requestAnimationFrame(draw);
-      if (now - lastDraw < 65) return; // ~15 FPS for crisp map with zero CPU overhead
+      if (now - lastDraw < 65) return;
       lastDraw = now;
 
       const canvas = canvasRef.current;
@@ -48,23 +48,20 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
 
       const size = canvas.width;
       const half = size / 2;
-      const scale = 1.65; // Pixels per meter around player
+      const scale = 1.45; // Shows slightly wider radius including Front Plaza & Downtown
 
       const toScreenX = (wx: number) => half + (wx - snap.playerX) * scale;
       const toScreenY = (wz: number) => half + (wz - snap.playerZ) * scale;
 
-      // Background grass
       ctx.fillStyle = '#14532D';
       ctx.fillRect(0, 0, size, size);
 
-      // Waterfront ocean north of Z = -175
       const oceanBottomY = toScreenY(-175);
       if (oceanBottomY > 0) {
         ctx.fillStyle = '#0284C7';
         ctx.fillRect(0, 0, size, Math.min(size, oceanBottomY));
       }
 
-      // Roads
       ctx.fillStyle = '#334155';
       CITY_ROADS.forEach((r) => {
         const rx = toScreenX(r.x - r.width / 2);
@@ -72,7 +69,6 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         ctx.fillRect(rx, ry, r.width * scale, r.depth * scale);
       });
 
-      // Buildings (Unlocked = Emerald, Locked = Slate)
       snap.entities.forEach((e) => {
         const bx = toScreenX(e.x - e.w / 2);
         const by = toScreenY(e.z - e.d / 2);
@@ -87,14 +83,13 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         ctx.strokeRect(bx, by, bw, bd);
       });
 
-      // Customers & AI Staff
       snap.actors.forEach((a) => {
         const ax = toScreenX(a.x);
         const ay = toScreenY(a.z);
         if (ax < -4 || ax > size + 4 || ay < -4 || ay > size + 4) return;
 
         ctx.beginPath();
-        ctx.arc(ax, ay, a.kind === 'vip' ? 3.2 : 2.3, 0, Math.PI * 2);
+        ctx.arc(ax, ay, a.kind === 'vip' ? 3.2 : a.kind === 'public' ? 2.0 : 2.3, 0, Math.PI * 2);
         ctx.fillStyle =
           a.kind === 'server'
             ? '#38BDF8'
@@ -102,11 +97,12 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
               ? '#F59E0B'
               : a.kind === 'vip'
                 ? '#FEF08A'
-                : '#FB7185';
+                : a.kind === 'public'
+                  ? '#C084FC'
+                  : '#FB7185';
         ctx.fill();
       });
 
-      // Next Goal Pulsing Marker (clamped to radar edge if far away)
       if (snap.nextGoal) {
         const rawX = toScreenX(snap.nextGoal.x);
         const rawY = toScreenY(snap.nextGoal.z);
@@ -126,7 +122,6 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         ctx.fill();
       }
 
-      // Player Marker at Center
       ctx.save();
       ctx.translate(half, half);
       ctx.rotate(-snap.playerRotY + Math.PI);
@@ -154,7 +149,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
       title="Tap to open full City Map"
       className="fixed right-3 bottom-3 z-20 overflow-hidden rounded-2xl border-2 border-white/65 bg-slate-950/90 shadow-2xl transition hover:scale-105 active:scale-95"
     >
-      <canvas ref={canvasRef} width={132} height={132} className="block h-[120px] w-[120px] sm:h-[132px] sm:w-[132px]" />
+      <canvas ref={canvasRef} width={132} height={132} className="block h-[118px] w-[118px] sm:h-[132px] sm:w-[132px]" />
       <div className="absolute top-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-emerald-300">
         LIVE MAP
       </div>
