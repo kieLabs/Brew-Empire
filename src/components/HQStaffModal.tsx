@@ -12,7 +12,7 @@ import {
 } from '@/engine/save/EmpireExpansionStore';
 import { StaffHudSnapshot } from '@/engine/ai/AISystem';
 
-type StaffFilterTab = 'all' | 'shop' | 'z12' | 'z34' | 'z56';
+type StaffFilterTab = 'all' | 'biz4' | 'shop' | 'z12' | 'z34' | 'z56';
 
 interface HQStaffModalProps {
   open: boolean;
@@ -49,6 +49,7 @@ export default function HQStaffModal({
 
   const filteredRoles = AREA_STAFF_CATALOG.filter((def) => {
     if (tab === 'shop') return false;
+    if (tab === 'biz4') return Boolean(def.interactiveBusinessId);
     if (tab === 'z12') return def.zone <= 2;
     if (tab === 'z34') return def.zone === 3 || def.zone === 4;
     if (tab === 'z56') return def.zone >= 5;
@@ -98,13 +99,14 @@ export default function HQStaffModal({
           </div>
         </div>
 
-        {/* Zone Filter Tabs */}
+        {/* Zone & Business Filter Tabs */}
         <div className="mb-3 flex flex-wrap gap-1.5">
           {(
             [
               ['all', 'All Staff'],
+              ['biz4', '4 Businesses'],
               ['shop', 'Tea Shop'],
-              ['z12', 'Act 1-2 & Front'],
+              ['z12', 'Act 1-2'],
               ['z34', 'Act 3-4 & HQ'],
               ['z56', 'Act 5-6 City'],
             ] as Array<[StaffFilterTab, string]>
@@ -114,7 +116,9 @@ export default function HQStaffModal({
               onClick={() => setTab(id)}
               className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                 tab === id
-                  ? 'bg-emerald-500 text-slate-950'
+                  ? id === 'biz4'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-emerald-500 text-slate-950'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
@@ -163,11 +167,13 @@ export default function HQStaffModal({
           </div>
         )}
 
-        {/* Per-Building Area Staff, HR Managers & Indoor Brew HQ Accountants */}
+        {/* Per-Building Workers, 4 Interactive Businesses, HR Managers & Brew HQ */}
         {filteredRoles.length > 0 && (
           <div>
             <div className="mb-1.5 text-[11px] font-extrabold tracking-wider text-amber-300">
-              PER-BUILDING WORKERS, HR MANAGERS &amp; BREW HQ
+              {tab === 'biz4'
+                ? 'TIMBER, LODGE, HOSPITAL & MEGA MALL STAFF'
+                : 'PER-BUILDING WORKERS, HR MANAGERS & BREW HQ'}
             </div>
             <div className="space-y-2">
               {filteredRoles.map((def) => {
@@ -184,7 +190,9 @@ export default function HQStaffModal({
                     className={`flex items-center justify-between gap-2 rounded-xl border p-3 ${
                       def.isManager
                         ? 'border-amber-500/40 bg-slate-800/95'
-                        : 'border-slate-800 bg-slate-800/75'
+                        : def.interactiveBusinessId
+                          ? 'border-teal-500/40 bg-slate-800/85'
+                          : 'border-slate-800 bg-slate-800/75'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -192,7 +200,12 @@ export default function HQStaffModal({
                         <span>
                           Act {def.zone} &bull; {def.areaName}
                         </span>
-                        {areaReady && !def.isManager && (
+                        {def.interactiveRole && (
+                          <span className="rounded bg-teal-600/80 px-1.5 py-0.5 text-[9px] font-black text-white">
+                            {def.interactiveRole.toUpperCase()}
+                          </span>
+                        )}
+                        {areaReady && !def.isManager && !def.interactiveRole && (
                           <span
                             className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
                               count > 0 && hrActive
