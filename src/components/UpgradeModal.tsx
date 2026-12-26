@@ -7,22 +7,16 @@ import {
   UpgradeId,
   UpgradeLevels,
 } from '@/engine/save/SaveManager';
-import {
-  getTableLaneCapacity,
-  getTableSpaceCost,
-  SCOOTER_COST,
-} from '@/engine/save/EmpireExpansionStore';
+import { SCOOTER_COST } from '@/engine/save/EmpireExpansionStore';
 
 interface UpgradeModalProps {
   open: boolean;
   cash: number;
   levels: UpgradeLevels;
-  tableSpaceLevel: number;
   scooterOwned: boolean;
   scooterActive: boolean;
   lastSavedText: string;
   onBuyUpgrade: (id: UpgradeId) => void;
-  onBuyTableSpace: () => void;
   onBuyOrToggleScooter: () => void;
   onSaveNow: () => void;
   onClose: () => void;
@@ -32,21 +26,16 @@ export default function UpgradeModal({
   open,
   cash,
   levels,
-  tableSpaceLevel,
   scooterOwned,
   scooterActive,
   lastSavedText,
   onBuyUpgrade,
-  onBuyTableSpace,
   onBuyOrToggleScooter,
   onSaveNow,
   onClose,
 }: UpgradeModalProps) {
   if (!open) return null;
 
-  const tableMax = tableSpaceLevel >= 10;
-  const tableCost = getTableSpaceCost(tableSpaceLevel);
-  const canAffordTable = !tableMax && cash >= tableCost;
   const canBuyScooter = scooterOwned || cash >= SCOOTER_COST;
 
   return (
@@ -70,51 +59,6 @@ export default function UpgradeModal({
         </div>
 
         <div className="space-y-2.5">
-          {/* Counter Table Space Expansion */}
-          <div className="rounded-xl border border-teal-500/40 bg-slate-800/90 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-teal-300">Counter Table Space</span>
-                  <span className="rounded-md bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                    Lv.{tableSpaceLevel}/10
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Stack more Tea, Iced Tea &amp; Burgers per lane on counter tables
-                </p>
-                <div className="mt-1 text-xs font-semibold text-emerald-300">
-                  {getTableLaneCapacity(tableSpaceLevel)} / lane
-                  {!tableMax && (
-                    <span className="text-slate-400">
-                      {' '}
-                      &rarr; <span className="text-amber-300">{getTableLaneCapacity(tableSpaceLevel + 1)} / lane</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-              <button
-                onClick={onBuyTableSpace}
-                disabled={!canAffordTable}
-                className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
-                  tableMax
-                    ? 'bg-slate-700 text-emerald-400'
-                    : canAffordTable
-                      ? 'bg-teal-400 text-slate-950 shadow hover:bg-teal-300'
-                      : 'bg-slate-700 text-slate-400'
-                }`}
-              >
-                {tableMax ? 'MAXED' : formatMoney(tableCost)}
-              </button>
-            </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-700">
-              <div
-                style={{ width: `${tableSpaceLevel * 10}%` }}
-                className="h-full rounded-full bg-teal-400 transition-all duration-300"
-              />
-            </div>
-          </div>
-
           {/* Electric Brew Scooter */}
           <div className="rounded-xl border border-amber-500/40 bg-slate-800/90 p-3">
             <div className="flex items-center justify-between gap-3">
@@ -142,7 +86,7 @@ export default function UpgradeModal({
             </div>
           </div>
 
-          {/* Core 4 Player Upgrades */}
+          {/* All 5 Core Upgrades (Table Space, Move Speed, Tray Stack Limit, Brew Speed, Cash Multiplier) */}
           {UPGRADE_LIST.map((cfg) => {
             const lv = levels[cfg.id];
             const isMax = lv >= cfg.maxLevel;
@@ -197,7 +141,7 @@ export default function UpgradeModal({
         </div>
 
         <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-[11px] text-slate-400">
-          <span>Auto-Save v1 &bull; {lastSavedText}</span>
+          <span>Auto-Save v2 &bull; {lastSavedText}</span>
           <button
             onClick={onSaveNow}
             className="rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-emerald-300 hover:bg-slate-700"
