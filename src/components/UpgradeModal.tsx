@@ -3,11 +3,11 @@
 import {
   formatMoney,
   getUpgradeCost,
+  SCOOTER_COST,
   UPGRADE_LIST,
   UpgradeId,
   UpgradeLevels,
 } from '@/engine/save/SaveManager';
-import { SCOOTER_COST } from '@/engine/save/EmpireExpansionStore';
 
 interface UpgradeModalProps {
   open: boolean;
@@ -65,7 +65,7 @@ export default function UpgradeModal({
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-bold text-amber-300">Electric Brew Scooter</div>
                 <p className="text-[11px] text-slate-400">
-                  2.1x speed + wider cash magnet across Downtown &amp; Waterfront
+                  Smooth 1.55x cruise speed + wider cash magnet across Brew City
                 </p>
               </div>
               <button
@@ -86,7 +86,7 @@ export default function UpgradeModal({
             </div>
           </div>
 
-          {/* All 5 Core Upgrades (Table Space, Move Speed, Tray Stack Limit, Brew Speed, Cash Multiplier) */}
+          {/* All 5 Core Upgrades */}
           {UPGRADE_LIST.map((cfg) => {
             const lv = levels[cfg.id];
             const isMax = lv >= cfg.maxLevel;
