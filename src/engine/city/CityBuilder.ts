@@ -18,6 +18,13 @@ import {
 
 export type TimeOfDayLabel = 'Day' | 'Sunset' | 'Night' | 'Dawn';
 
+export interface SolidColliderBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 interface TrafficCar {
   mesh: THREE.Group;
   axis: 'x' | 'z';
@@ -66,6 +73,7 @@ export class CityBuilder {
   private readonly confetti: ConfettiPiece[] = [];
   private readonly padVisuals = new Map<string, PadVisual>();
   private readonly nextGoalBeacon = new THREE.Group();
+  private readonly cachedColliders: SolidColliderBox[] = [];
 
   private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
@@ -74,7 +82,7 @@ export class CityBuilder {
   private lampBulbMat!: THREE.MeshLambertMaterial;
 
   private activeTheme: CityThemeId = 'brew-city';
-  private dayCyclePhase = 0.08; // 0..1 full 240s cycle
+  private dayCyclePhase = 0.08;
   private elapsed = 0;
   private readonly skyColor = new THREE.Color(CITY_PALETTE.skyClear);
   private readonly cDay = new THREE.Color();
@@ -91,12 +99,12 @@ export class CityBuilder {
     this.buildAllZones();
     this.buildNextGoalBeacon();
     this.refreshNextGoalBeacon();
-    this.setCityTheme('brew-city');
+    this.rebuildSolidColliders();
   }
 
   private setupAtmosphere() {
     this.scene.background = this.skyColor;
-    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.003);
+    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.0028);
 
     this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0xfef3c7, 1.0);
     this.scene.add(this.hemiLight);
@@ -109,91 +117,95 @@ export class CityBuilder {
   public setCityTheme(theme: CityThemeId) {
     this.activeTheme = theme;
     const t = CITY_THEMES[theme];
-    this.cDay.setHex(t.daySky);
-    this.cSunset.setHex(t.sunsetSky);
-    this.cNight.setHex(t.nightSky);
-    if (this.landMesh) (this.landMesh.material as THREE.MeshLambertMaterial).color.setHex(t.grass);
-    if (this.oceanMesh) (this.oceanMesh.material as THREE.MeshLambertMaterial).color.setHex(t.ocean);
+    if (this.landMesh) {
+      (this.landMesh.material as THREE.MeshLambertMaterial).color.setHex(t.grass);
+    }
+    if (this.oceanMesh) {
+      (this.oceanMesh.material as THREE.MeshLambertMaterial).color.setHex(t.ocean);
+    }
     this.updateDayNightLighting(0);
   }
 
   public cycleTimeOfDay(): TimeOfDayLabel {
-    // Jump smoothly between Day -> Sunset -> Night
-    if (this.dayCyclePhase < 0.45) this.dayCyclePhase = 0.52;
-    else if (this.dayCyclePhase < 0.72) this.dayCyclePhase = 0.78;
+    if (this.dayCyclePhase < 0.42) this.dayCyclePhase = 0.48;
+    else if (this.dayCyclePhase < 0.62) this.dayCyclePhase = 0.72;
+    else if (this.dayCyclePhase < 0.88) this.dayCyclePhase = 0.92;
     else this.dayCyclePhase = 0.1;
     this.updateDayNightLighting(0);
     return this.getTimeOfDay();
   }
 
   public getTimeOfDay(): TimeOfDayLabel {
-    if (this.dayCyclePhase < 0.46) return 'Day';
-    if (this.dayCyclePhase < 0.66) return 'Sunset';
-    if (this.dayCyclePhase < 0.9) return 'Night';
+    if (this.dayCyclePhase < 0.44) return 'Day';
+    if (this.dayCyclePhase < 0.62) return 'Sunset';
+    if (this.dayCyclePhase < 0.88) return 'Night';
     return 'Dawn';
   }
 
   private updateDayNightLighting(dt: number) {
-    // Complete smooth cycle every 240 seconds
     this.dayCyclePhase = (this.dayCyclePhase + dt / 240) % 1;
-    const p = this.dayCyclePhase;
+    const theme = CITY_THEMES[this.activeTheme];
+    this.cDay.setHex(theme.daySky);
+    this.cSunset.setHex(theme.sunsetSky);
+    this.cNight.setHex(theme.nightSky);
 
-    let sunInt = 1.15;
-    let hemiInt = 1.0;
-    let nightGlow = 0.25;
+    let sunIntensity = 1.15;
+    let hemiIntensity = 1.0;
+    let lampGlow = 0.3;
 
-    if (p < 0.45) {
+    if (this.dayCyclePhase < 0.42) {
       this.skyColor.copy(this.cDay);
-    } else if (p < 0.62) {
-      const k = (p - 0.45) / 0.17;
-      this.skyColor.lerpColors(this.cDay, this.cSunset, k);
-      sunInt = 1.15 - k * 0.35;
-      hemiInt = 1.0 - k * 0.25;
-      nightGlow = 0.25 + k * 0.5;
-    } else if (p < 0.74) {
-      const k = (p - 0.62) / 0.12;
-      this.skyColor.lerpColors(this.cSunset, this.cNight, k);
-      sunInt = 0.8 - k * 0.5;
-      hemiInt = 0.75 - k * 0.35;
-      nightGlow = 0.75 + k * 0.65;
-    } else if (p < 0.88) {
+    } else if (this.dayCyclePhase < 0.56) {
+      const k = (this.dayCyclePhase - 0.42) / 0.14;
+      this.skyColor.copy(this.cDay).lerp(this.cSunset, k);
+      sunIntensity = THREE.MathUtils.lerp(1.15, 0.85, k);
+      hemiIntensity = THREE.MathUtils.lerp(1.0, 0.75, k);
+      lampGlow = THREE.MathUtils.lerp(0.3, 0.95, k);
+    } else if (this.dayCyclePhase < 0.68) {
+      const k = (this.dayCyclePhase - 0.56) / 0.12;
+      this.skyColor.copy(this.cSunset).lerp(this.cNight, k);
+      sunIntensity = THREE.MathUtils.lerp(0.85, 0.35, k);
+      hemiIntensity = THREE.MathUtils.lerp(0.75, 0.48, k);
+      lampGlow = THREE.MathUtils.lerp(0.95, 1.5, k);
+    } else if (this.dayCyclePhase < 0.88) {
       this.skyColor.copy(this.cNight);
-      sunInt = 0.3;
-      hemiInt = 0.42;
-      nightGlow = 1.4;
+      sunIntensity = 0.35;
+      hemiIntensity = 0.48;
+      lampGlow = 1.5;
     } else {
-      const k = (p - 0.88) / 0.12;
-      this.skyColor.lerpColors(this.cNight, this.cDay, k);
-      sunInt = 0.3 + k * 0.85;
-      hemiInt = 0.42 + k * 0.58;
-      nightGlow = 1.4 - k * 1.15;
+      const k = (this.dayCyclePhase - 0.88) / 0.12;
+      this.skyColor.copy(this.cNight).lerp(this.cDay, k);
+      sunIntensity = THREE.MathUtils.lerp(0.35, 1.15, k);
+      hemiIntensity = THREE.MathUtils.lerp(0.48, 1.0, k);
+      lampGlow = THREE.MathUtils.lerp(1.5, 0.3, k);
     }
 
     this.scene.background = this.skyColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.skyColor);
     }
-    this.sunLight.intensity = sunInt;
-    this.hemiLight.intensity = hemiInt;
+    this.sunLight.intensity = sunIntensity;
+    this.hemiLight.intensity = hemiIntensity;
     if (this.lampBulbMat) {
-      this.lampBulbMat.emissiveIntensity = nightGlow;
+      this.lampBulbMat.emissiveIntensity = lampGlow;
     }
   }
 
   private buildTerrainAndOcean() {
+    // Extended land covering both North Waterfront (-190) AND Front/Southside Plaza (+85)
     this.landMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(240, 1, 245),
+      new THREE.BoxGeometry(260, 1, 285),
       new THREE.MeshLambertMaterial({ color: CITY_PALETTE.parkGrass })
     );
     this.landMesh.position.set(0, -0.5, -52.5);
     this.scene.add(this.landMesh);
 
-    const promenade = new THREE.Mesh(new THREE.BoxGeometry(164, 0.24, 40), this.mats.sidewalk);
+    const promenade = new THREE.Mesh(new THREE.BoxGeometry(176, 0.24, 40), this.mats.sidewalk);
     promenade.position.set(0, 0.02, -155);
     this.scene.add(promenade);
 
     this.oceanMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 180),
+      new THREE.PlaneGeometry(380, 180),
       new THREE.MeshLambertMaterial({ color: CITY_PALETTE.coastalBlue })
     );
     this.oceanMesh.rotation.x = -Math.PI / 2;
@@ -205,10 +217,17 @@ export class CityBuilder {
     harborBay.position.set(-58, 0.16, -172);
     this.scene.add(harborBay);
 
+    // Starting Tea Cart Pad
     const z1Pad = new THREE.Mesh(new THREE.BoxGeometry(26, 0.2, 14), this.mats.sidewalk);
     z1Pad.position.set(0, 0.04, 3);
     this.scene.add(z1Pad);
 
+    // NEW: Front / Southside Market Plaza Promenade right across Brew Street!
+    const southPlaza = new THREE.Mesh(new THREE.BoxGeometry(84, 0.2, 30), this.mats.sidewalk);
+    southPlaza.position.set(0, 0.03, 35);
+    this.scene.add(southPlaza);
+
+    // Downtown Grand Avenue Sidewalks & Median
     [-11, 11].forEach((sx) => {
       const walk = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 85), this.mats.sidewalk);
       walk.position.set(sx, 0.04, -82.5);
@@ -244,9 +263,13 @@ export class CityBuilder {
       }
     });
 
+    // Crosswalks connecting Starting Cart to Front Southside Plaza & Downtown
     const stripeGeo = new THREE.BoxGeometry(0.65, 0.05, 3.2);
     [
+      [-24, 15],
       [0, 15],
+      [24, 15],
+      [0, 54],
       [-5.5, -36],
       [5.5, -36],
       [0, -130],
@@ -262,13 +285,13 @@ export class CityBuilder {
   private buildInstancedProps() {
     const treePositions: [number, number][] = [];
     for (let z = -120; z <= -46; z += 11) treePositions.push([0, z]);
-    for (let x = -74; x <= 74; x += 12) {
-      treePositions.push([x, 24]);
+    for (let x = -78; x <= 78; x += 13) {
+      treePositions.push([x, 62]); // Moved South to open Front Plaza!
       treePositions.push([x, -30.5]);
     }
-    for (let z = -124; z <= 6; z += 13) {
-      treePositions.push([-72, z]);
-      treePositions.push([72, z]);
+    for (let z = -124; z <= 56; z += 14) {
+      treePositions.push([-78, z]);
+      treePositions.push([78, z]);
     }
 
     const count = treePositions.length;
@@ -297,6 +320,8 @@ export class CityBuilder {
     const lampPositions: [number, number][] = [];
     for (let x = -66; x <= 66; x += 16) {
       lampPositions.push([x, 9.4]);
+      lampPositions.push([x, 20.6]); // Southside Brew Street lamps
+      lampPositions.push([x, 49.4]); // South Promenade lamps
       lampPositions.push([x, -124.5]);
     }
     for (let z = -118; z <= -46; z += 18) {
@@ -349,13 +374,15 @@ export class CityBuilder {
     };
 
     const routes: Array<{ x: number; z: number; axis: 'x' | 'z'; speed: number; min: number; max: number }> = [
-      { x: -60, z: 12.6, axis: 'x', speed: 12, min: -78, max: 78 },
-      { x: 15, z: 12.6, axis: 'x', speed: 10, min: -78, max: 78 },
-      { x: 45, z: 17.4, axis: 'x', speed: -11, min: -78, max: 78 },
-      { x: -30, z: -34.2, axis: 'x', speed: 11, min: -66, max: 66 },
-      { x: 30, z: -37.8, axis: 'x', speed: -10, min: -66, max: 66 },
-      { x: 5.5, z: -55, axis: 'z', speed: -12, min: -124, max: -41 },
-      { x: -20, z: -127.6, axis: 'x', speed: 13, min: -78, max: 78 },
+      { x: -60, z: 12.6, axis: 'x', speed: 8.5, min: -84, max: 84 },
+      { x: 15, z: 12.6, axis: 'x', speed: 7.5, min: -84, max: 84 },
+      { x: 45, z: 17.4, axis: 'x', speed: -8.0, min: -84, max: 84 },
+      { x: -35, z: 52.2, axis: 'x', speed: 8.0, min: -84, max: 84 },
+      { x: 35, z: 55.8, axis: 'x', speed: -8.0, min: -84, max: 84 },
+      { x: -30, z: -34.2, axis: 'x', speed: 8.0, min: -68, max: 68 },
+      { x: 30, z: -37.8, axis: 'x', speed: -7.5, min: -68, max: 68 },
+      { x: 5.5, z: -55, axis: 'z', speed: -8.5, min: -124, max: -41 },
+      { x: -20, z: -127.6, axis: 'x', speed: 9.0, min: -84, max: 84 },
     ];
 
     routes.forEach((rt, idx) => {
@@ -366,6 +393,51 @@ export class CityBuilder {
       this.scene.add(mesh);
       this.traffic.push({ mesh, axis: rt.axis, speed: rt.speed, min: rt.min, max: rt.max });
     });
+  }
+
+  // Real Tycoon Colliders: counters, brew carts & building back/side walls stay solid while open fronts stay walkable
+  public rebuildSolidColliders() {
+    this.cachedColliders.length = 0;
+
+    // Zone 1 Core Stations
+    this.cachedColliders.push(
+      { minX: -5.9, maxX: -2.1, minZ: 0.8, maxZ: 3.2 }, // Tea Cart
+      { minX: -2.2, maxX: 2.2, minZ: 5.3, maxZ: 6.7 },  // Front Counter
+      { minX: -7.6, maxX: -6.4, minZ: 1.4, maxZ: 2.6 }  // Trash Bin
+    );
+
+    // Add thin solid back-walls for unlocked cutaway rooms so players don't clip through walls
+    this.entities.forEach((ent) => {
+      if (!ent.unlocked) return;
+      const [px, , pz] = ent.config.position;
+      const [w, , d] = ent.config.size;
+
+      if (
+        ent.config.prefab === 'cafe_shell' ||
+        ent.config.prefab === 'hq_office' ||
+        ent.config.prefab === 'factory_shell' ||
+        ent.config.prefab === 'merger_shop'
+      ) {
+        // Solid Back Wall (North side -d/2)
+        this.cachedColliders.push({
+          minX: px - w / 2,
+          maxX: px + w / 2,
+          minZ: pz - d / 2 - 0.3,
+          maxZ: pz - d / 2 + 0.5,
+        });
+      } else if (ent.config.prefab === 'iced_tea_bar' || ent.config.prefab === 'pastry_oven' || ent.config.prefab === 'hr_desk') {
+        this.cachedColliders.push({
+          minX: px - w / 2,
+          maxX: px + w / 2,
+          minZ: pz - d / 2,
+          maxZ: pz + d / 2,
+        });
+      }
+    });
+  }
+
+  public getSolidColliders(): SolidColliderBox[] {
+    return this.cachedColliders;
   }
 
   private drawPadCanvas(canvas: HTMLCanvasElement, label: string, paid: number, cost: number) {
@@ -441,7 +513,8 @@ export class CityBuilder {
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), new THREE.MeshBasicMaterial({ map: texture }));
+    const signMat = new THREE.MeshBasicMaterial({ map: texture });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), signMat);
     sign.position.set(0, 1.85, 0);
     sign.rotation.x = -0.35;
     group.add(sign);
@@ -501,7 +574,10 @@ export class CityBuilder {
   public getNextBuyableEntity(): NextGoalInfo | null {
     const locked = Array.from(this.entities.values())
       .filter((e) => !e.unlocked && e.config.cost > 0 && e.padGroup)
-      .sort((a, b) => (a.config.zone !== b.config.zone ? a.config.zone - b.config.zone : a.config.cost - b.config.cost));
+      .sort((a, b) => {
+        if (a.config.zone !== b.config.zone) return a.config.zone - b.config.zone;
+        return a.config.cost - b.config.cost;
+      });
 
     if (locked.length === 0) return null;
     const next = locked[0];
@@ -587,13 +663,17 @@ export class CityBuilder {
     }
 
     this.refreshNextGoalBeacon();
+    this.rebuildSolidColliders();
   }
 
   public unlockUpToZone(maxZone: ZoneId) {
     this.entities.forEach((ent) => {
-      if (ent.config.zone <= maxZone && !ent.unlocked) this.unlockEntity(ent.id);
+      if (ent.config.zone <= maxZone && !ent.unlocked) {
+        this.unlockEntity(ent.id);
+      }
     });
     this.refreshNextGoalBeacon();
+    this.rebuildSolidColliders();
   }
 
   public resetToActOne() {
@@ -608,6 +688,7 @@ export class CityBuilder {
       this.updatePadProgress(ent.id, 0);
     });
     this.refreshNextGoalBeacon();
+    this.rebuildSolidColliders();
   }
 
   public getOwnershipStats() {
@@ -664,7 +745,7 @@ export class CityBuilder {
     }
 
     this.animRefs.conveyorItems.forEach((crate) => {
-      crate.position.x += clampedDt * 3.8;
+      crate.position.x += clampedDt * 3.0;
       if (crate.position.x > 13.5) crate.position.x = -13.5;
     });
 
@@ -672,7 +753,9 @@ export class CityBuilder {
       this.animRefs.goldenCup.rotation.y += clampedDt * 0.9;
       this.animRefs.goldenCup.position.y = 4.4 + Math.sin(this.elapsed * 2.2) * 0.25;
     }
-    if (this.animRefs.portalRing) this.animRefs.portalRing.rotation.z += clampedDt * 1.4;
+    if (this.animRefs.portalRing) {
+      this.animRefs.portalRing.rotation.z += clampedDt * 1.4;
+    }
 
     this.animRefs.yachts.forEach((y, idx) => {
       y.position.y = 0.15 + Math.sin(this.elapsed * 2 + idx) * 0.14;
@@ -681,9 +764,12 @@ export class CityBuilder {
     this.oceanMesh.position.y = -0.18 + Math.sin(this.elapsed * 1.2) * 0.06;
 
     if (this.animRefs.airplane) {
-      this.animRefs.airplane.position.x += clampedDt * 9;
-      if (this.animRefs.airplane.position.x > 18) this.animRefs.airplane.position.x = -18;
-      this.animRefs.airplane.position.y = 0.2 + Math.max(0, (this.animRefs.airplane.position.x - 4) * 0.35);
+      this.animRefs.airplane.position.x += clampedDt * 7.5;
+      if (this.animRefs.airplane.position.x > 18) {
+        this.animRefs.airplane.position.x = -18;
+      }
+      const lift = Math.max(0, (this.animRefs.airplane.position.x - 4) * 0.35);
+      this.animRefs.airplane.position.y = 0.2 + lift;
     }
 
     this.traffic.forEach((car) => {
@@ -715,7 +801,6 @@ export class CityBuilder {
   public dispose() {
     this.padVisuals.forEach((v) => v.texture.dispose());
     this.padVisuals.clear();
-    this.lampBulbMat?.dispose();
     this.mats.dispose();
   }
 }
