@@ -8,6 +8,8 @@ import { CityBuilder, NextGoalInfo, TimeOfDayLabel } from '@/engine/city/CityBui
 import { PlayerController, PlayerHudSnapshot } from '@/engine/player/PlayerController';
 import { AISystem, StaffHudSnapshot } from '@/engine/ai/AISystem';
 import { InteractiveBusinessEngine } from '@/engine/ai/InteractiveBusinessEngine';
+import { DefenseWarSnapshot, DefenseWarSystem } from '@/engine/ai/DefenseWarSystem';
+import { WeaponTier } from '@/engine/city/HumanoidBuilder';
 import {
   clearSave,
   CURRENT_SAVE_VERSION,
@@ -22,6 +24,8 @@ import {
   writeSave,
 } from '@/engine/save/SaveManager';
 import {
+  AngryCustomerCall,
+  ARMY_WEAPONS,
   AreaStaffDef,
   calculateOfflineEarnings,
   clearExpansion,
@@ -29,12 +33,17 @@ import {
   createDefaultExpansion,
   DAILY_MISSIONS,
   ExpansionDataV1,
+  FINAL_WAR_REWARD,
   getAreaStaffCost,
+  getArmyArmorCost,
+  getArmySoldierCost,
   getFameMultiplier,
   getHQAccountantCount,
   getTotalAreaStaffCount,
   hasZoneHRManager,
   loadExpansion,
+  MAX_ARMY_ARMOR,
+  MAX_ARMY_SQUAD,
   MissionDef,
   saveExpansion,
 } from '@/engine/save/EmpireExpansionStore';
@@ -44,6 +53,7 @@ import VirtualJoystick from '@/components/VirtualJoystick';
 import UpgradeModal from '@/components/UpgradeModal';
 import HQStaffModal from '@/components/HQStaffModal';
 import MissionsModal from '@/components/MissionsModal';
+import ArmyWarModal from '@/components/ArmyWarModal';
 import MiniMap, { MiniMapSnapshot } from '@/components/MiniMap';
 
 type CameraMode = 'play' | 'map';
@@ -56,11 +66,10 @@ const CAMERA_ANGLES: Record<CameraAngleId, { label: string; height: number; dist
 };
 const ANGLE_ORDER: CameraAngleId[] = ['iso', 'low', 'high'];
 
-// Filter out 4-business interactive staff from AISystem so InteractiveBusinessEngine handles them exclusively (zero duplicates!)
 function filterNonInteractiveStaff(areaStaff: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const role of AREA_STAFF_ROLES) {
-    if (!role.interactiveBusinessId && areaStaff[role.id]) {
+    if (!role.interactiveBusinessId && !role.defenseRole && areaStaff[role.id]) {
       out[role.id] = areaStaff[role.id];
     }
   }
@@ -73,6 +82,7 @@ export default function CityViewport() {
   const playerRef = useRef<PlayerController | null>(null);
   const aiRef = useRef<AISystem | null>(null);
   const bizRef = useRef<InteractiveBusinessEngine | null>(null);
+  const defenseRef = useRef<DefenseWarSystem | null>(null);
   const effectsRef = useRef<EffectsManager | null>(null);
 
   const joystickRef = useRef({ x: 0, z: 0 });
@@ -81,6 +91,7 @@ export default function CityViewport() {
   const angleRef = useRef<CameraAngleId>('iso');
   const hrAutoOpenedRef = useRef(false);
   const hqAutoOpenedRef = useRef(false);
+  const barracksAutoOpenedRef = useRef(false);
   const upgradesRef = useRef<UpgradeLevels>({ ...DEFAULT_UPGRADES });
   const expansionRef = useRef<ExpansionDataV1>(createDefaultExpansion());
   const unlockedIdsRef = useRef<Set<string>>(new Set());
@@ -111,7 +122,9 @@ export default function CityViewport() {
   const [hqStaffOpen, setHqStaffOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  const [armyOpen, setArmyOpen] = useState(false);
   const [finaleOpen, setFinaleOpen] = useState(false);
+  const [warVictoryOpen, setWarVictoryOpen] = useState(false);
   const [offlineVault, setOfflineVault] = useState<{ secondsAway: number; earned: number } | null>(null);
 
   const [cityHallOwned, setCityHallOwned] = useState(false);
@@ -120,6 +133,22 @@ export default function CityViewport() {
   const [upgrades, setUpgrades] = useState<UpgradeLevels>({ ...DEFAULT_UPGRADES });
   const [expansion, setExpansion] = useState<ExpansionDataV1>(createDefaultExpansion());
   const [lastSavedText, setLastSavedText] = useState('Not saved yet');
+
+  const [angryCalls, setAngryCalls] = useState<AngryCustomerCall[]>([]);
+  const [defenseSnap, setDefenseSnap] = useState<DefenseWarSnapshot>({
+    thiefActive: false,
+    thiefStolenCash: 0,
+    thiefTargetName: '',
+    nextRaidSeconds: 55,
+    cityWallProtected: false,
+    policeCount: 0,
+    guardCount: 0,
+    armyCount: 0,
+    warPhase: 'peace',
+    bossHp: 0,
+    bossMaxHp: 2400,
+    enemyGuardsLeft: 0,
+  });
 
   const [rush, setRush] = useState<RushHourSnapshot>({
     active: false,
@@ -132,7 +161,7 @@ export default function CityViewport() {
     maxStack: 5,
     cashMultiplier: 1.0,
     scooterActive: false,
-    hint: 'Drag anywhere on screen to brew Tea & stock the Counter!',
+    hint: 'Drag anywhere on screen to brew G Tie Tea & stock the Counter!',
     activePad: null,
     nearbySite: null,
   });
@@ -140,8 +169,8 @@ export default function CityViewport() {
     servers: 0,
     areaWorkers: 0,
     cleaners: 0,
-    serverCost: 180,
-    cleanerCost: 140,
+    serverCost: 360,
+    cleanerCost: 280,
     hrDeskUnlocked: false,
     dirtyTables: 0,
     waitingCustomers: 0,
@@ -150,8 +179,20 @@ export default function CityViewport() {
     maxLaneStack: 6,
     nextServerRoleLabel: 'Cashier (Sells at Counter)',
   });
-  const [stats, setStats] = useState({ unlocked: 4, total: 43, percent: 9, passivePerSec: 0 });
-  const [banner, setBanner] = useState('BREW EMPIRE — DRAG ANYWHERE TO PLAY');
+  const [stats, setStats] = useState({ unlocked: 4, total: 46, percent: 9, passivePerSec: 0 });
+  const [banner, setBanner] = useState('G TIE 3D • GAMERKIE PRESENT — DRAG TO PLAY');
+
+  const syncDefenseEngine = useCallback((exp: ExpansionDataV1) => {
+    defenseRef.current?.syncConfig({
+      guardCount: exp.areaStaff['staff_security_guard'] ?? 0,
+      policeCount: exp.areaStaff['staff_police_officer'] ?? 0,
+      armySquadSize: exp.armySquadSize,
+      armyWeaponTier: exp.armyWeaponTier,
+      armyArmorLevel: exp.armyArmorLevel,
+      warWon: exp.warWon,
+    });
+    playerRef.current?.setWeaponTier(exp.armyWeaponTier);
+  }, []);
 
   const pushManagedIncome = useCallback((ids: Set<string>, exp: ExpansionDataV1) => {
     const managed = computeManagedCityIncomePerSec(ids, exp.areaStaff);
@@ -167,11 +208,12 @@ export default function CityViewport() {
 
       aiRef.current?.syncHiredAreaStaff(filterNonInteractiveStaff(next.areaStaff));
       bizRef.current?.syncHiredStaff(next.areaStaff);
+      syncDefenseEngine(next);
       playerRef.current?.setFameMultiplier(getFameMultiplier(next.prestigeLevel));
       cityRef.current?.setCityTheme(next.activeCity);
       pushManagedIncome(unlockedIdsRef.current, next);
     },
-    [pushManagedIncome]
+    [pushManagedIncome, syncDefenseEngine]
   );
 
   const persistGame = useCallback(() => {
@@ -247,8 +289,9 @@ export default function CityViewport() {
     }
     aiRef.current?.syncAreaWorkers();
     bizRef.current?.syncHiredStaff(expansionRef.current.areaStaff);
+    syncDefenseEngine(expansionRef.current);
     aiRef.current?.emitStaffHud();
-  }, [pushManagedIncome, updateExpansionState]);
+  }, [pushManagedIncome, syncDefenseEngine, updateExpansionState]);
 
   const focusNextGoalCamera = useCallback(() => {
     const city = cityRef.current;
@@ -291,7 +334,11 @@ export default function CityViewport() {
     }));
 
     const goal = city.getNextBuyableEntity();
-    const actors = [...ai.getMiniMapActors(), ...(bizRef.current?.getMiniMapActors() ?? [])];
+    const actors = [
+      ...ai.getMiniMapActors(),
+      ...(bizRef.current?.getMiniMapActors() ?? []),
+      ...(defenseRef.current?.getMiniMapActors() ?? []),
+    ];
 
     return {
       playerX: player.root.position.x,
@@ -314,7 +361,8 @@ export default function CityViewport() {
     angleRef.current = cameraAngle;
   }, [cameraAngle]);
 
-  const anyModalOpen = hqStaffOpen || upgradesOpen || missionsOpen || finaleOpen || Boolean(offlineVault);
+  const anyModalOpen =
+    hqStaffOpen || upgradesOpen || missionsOpen || armyOpen || finaleOpen || warVictoryOpen || Boolean(offlineVault);
   useEffect(() => {
     if (anyModalOpen) {
       joystickRef.current.x = 0;
@@ -342,7 +390,7 @@ export default function CityViewport() {
     if (!container) return;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 580);
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 620);
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -385,6 +433,12 @@ export default function CityViewport() {
     playerRef.current = player;
     player.attachEffects(effects);
 
+    const handleAngryTimeout = (penalty: number, loc: string) => {
+      const deducted = player.deductCashSafe(penalty);
+      audio.playError();
+      setBanner(`UNHAPPY CUSTOMER LEFT ${loc.toUpperCase()} — LOST $${deducted} REFUND!`);
+    };
+
     const ai = new AISystem(city, {
       onSpawnCash: (pos, amount) => {
         const boosted = Math.max(1, Math.round(amount * player.getEffectiveCashMultiplier()));
@@ -413,11 +467,11 @@ export default function CityViewport() {
           },
         };
       },
+      onAngryTimeout: handleAngryTimeout,
     });
     aiRef.current = ai;
     player.attachAI(ai);
 
-    // Attach 4 New Interactive Businesses Engine (Timber, Lodge, Hospital, Mega Mall)
     const biz = new InteractiveBusinessEngine(city, {
       onSpawnCash: (pos, amount) => {
         const boosted = Math.max(1, Math.round(amount * player.getEffectiveCashMultiplier()));
@@ -433,9 +487,63 @@ export default function CityViewport() {
         };
       },
       onBanner: (text) => setBanner(text),
+      onAngryTimeout: handleAngryTimeout,
     });
     bizRef.current = biz;
     player.attachBusinesses(biz);
+
+    const defense = new DefenseWarSystem(city, {
+      onRobPlayerCash: (requested, locName) => {
+        const stolen = player.deductCashSafe(requested);
+        audio.playError();
+        effects.spawnTextPopup(
+          player.root.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+          `-${formatMoney(stolen)} STOLEN!`,
+          '#DC2626',
+          '#FEF08A',
+          1.15
+        );
+        setBanner(`THIEF ROBBED ${locName.toUpperCase()} FOR ${formatMoney(stolen)}!`);
+        return stolen;
+      },
+      onRecoverCash: (recovered, bounty, caughtBy) => {
+        const total = recovered + bounty;
+        player.addCash(total);
+        audio.playUnlockFanfare(false);
+        setBanner(
+          `${caughtBy.toUpperCase()} CAUGHT THIEF! +${formatMoney(recovered)} RECOVERED + ${formatMoney(bounty)} BOUNTY!`
+        );
+      },
+      onBanner: (text) => setBanner(text),
+      onThiefCaught: () => {
+        expansionRef.current = {
+          ...expansionRef.current,
+          missionStats: {
+            ...expansionRef.current.missionStats,
+            thievesCaught: expansionRef.current.missionStats.thievesCaught + 1,
+          },
+        };
+      },
+      onCombatSpark: (pos, label) => {
+        if (label) {
+          effects.spawnTextPopup(pos.add(new THREE.Vector3(0, 2.5, 0)), label, '#FEF08A', '#0F172A', 1.15);
+        }
+      },
+      onWarVictory: (rewardAmount) => {
+        player.addCash(rewardAmount);
+        effects.startFireworksShow(14, city.getRivalFortressCenter());
+        audio.playUnlockFanfare(true);
+        updateExpansionState((prev) => ({
+          ...prev,
+          warWon: true,
+          stars: prev.stars + 25,
+        }));
+        setBanner('VICTORY! SHADOW CITY CONQUERED — YOU WON $5,000,000,000!');
+        setWarVictoryOpen(true);
+        persistGame();
+      },
+    });
+    defenseRef.current = defense;
 
     // Restore Expansion + Core Save on Boot
     const loadedExp = loadExpansion();
@@ -444,6 +552,7 @@ export default function CityViewport() {
     ai.syncHiredAreaStaff(filterNonInteractiveStaff(loadedExp.areaStaff));
     biz.syncHiredStaff(loadedExp.areaStaff);
     player.setFameMultiplier(getFameMultiplier(loadedExp.prestigeLevel));
+    player.setWeaponTier(loadedExp.armyWeaponTier);
     city.setCityTheme(loadedExp.activeCity);
 
     const saved = loadSave();
@@ -460,6 +569,7 @@ export default function CityViewport() {
         }
       });
 
+      city.syncWallVisibility();
       city.refreshNextGoalBeacon();
       city.rebuildSolidColliders();
       upgradesRef.current = { ...saved.upgrades };
@@ -484,8 +594,8 @@ export default function CityViewport() {
 
       setBanner(
         loadedExp.activeCity === 'neon-harbor'
-          ? 'WELCOME BACK TO CITY 2: NEON HARBOR!'
-          : 'WELCOME BACK TO BREW CITY!'
+          ? 'WELCOME BACK TO G TIE NEON HARBOR!'
+          : 'WELCOME BACK TO G TIE CITY • GAMERKIE!'
       );
       const savedTime = new Date(saved.savedAt).toLocaleTimeString([], {
         hour: '2-digit',
@@ -493,7 +603,15 @@ export default function CityViewport() {
       });
       setLastSavedText(`Restored (${savedTime})`);
     }
+    syncDefenseEngine(loadedExp);
     syncStats();
+
+    // Poll Angry Calls & Defense/War HUD smoothly 3x/sec
+    const hudPollTimer = window.setInterval(() => {
+      const calls = [...ai.getAngryCalls(), ...biz.getAngryCalls()];
+      setAngryCalls(calls);
+      setDefenseSnap(defense.getSnapshot());
+    }, 350);
 
     const saveTimer = window.setInterval(() => {
       setExpansion({ ...expansionRef.current });
@@ -533,8 +651,8 @@ export default function CityViewport() {
       const dy = e.clientY - lastPos.y;
       lastPos = { x: e.clientX, y: e.clientY };
       const panSpeed = 0.08 * zoomRef.current;
-      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -95, 95);
-      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -175, 100);
+      desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x - dx * panSpeed, -98, 155);
+      desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z - dy * panSpeed, -175, 104);
     };
 
     const onPointerUp = () => {
@@ -608,6 +726,20 @@ export default function CityViewport() {
       if (keys.has('a') || keys.has('arrowleft')) moveX -= 1;
       if (keys.has('d') || keys.has('arrowright')) moveX += 1;
 
+      // Auto-march Hero into Shadow City during Final War if player isn't manually steering!
+      if (modeRef.current === 'play' && defense.isWarActive() && Math.hypot(moveX, moveZ) < 0.05) {
+        const warTarget = defense.getWarMarchTarget();
+        if (warTarget) {
+          const dx = warTarget.x - player.root.position.x;
+          const dz = warTarget.z - player.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 6.5) {
+            moveX = dx / dist;
+            moveZ = dz / dist;
+          }
+        }
+      }
+
       if (modeRef.current === 'play') {
         player.update(dt, moveX, moveZ);
 
@@ -636,12 +768,20 @@ export default function CityViewport() {
         } else if (!nearHq) {
           hqAutoOpenedRef.current = false;
         }
+
+        const nearBarracks = player.isNearArmyBarracks();
+        if (nearBarracks && !barracksAutoOpenedRef.current) {
+          barracksAutoOpenedRef.current = true;
+          setArmyOpen(true);
+        } else if (!nearBarracks) {
+          barracksAutoOpenedRef.current = false;
+        }
       } else {
         goalPanRef.current.active = false;
         player.update(dt, 0, 0);
         const pan = 32 * zoomRef.current * Math.min(dt, 0.05);
-        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -95, 95);
-        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 100);
+        desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -98, 155);
+        desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 104);
       }
 
       const targetZoom = goalPanRef.current.active ? goalPanRef.current.zoom : desiredZoomRef.current;
@@ -663,6 +803,7 @@ export default function CityViewport() {
       const aiDt = effects.isRushActive() ? dt * 1.25 : dt;
       ai.update(aiDt);
       biz.update(aiDt);
+      defense.update(dt, player.root.position, player.cash);
       effects.update(dt);
       city.update(dt);
 
@@ -680,6 +821,7 @@ export default function CityViewport() {
     return () => {
       persistGame();
       window.clearTimeout(panTimeout);
+      window.clearInterval(hudPollTimer);
       window.clearInterval(saveTimer);
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
@@ -699,7 +841,7 @@ export default function CityViewport() {
       renderer.dispose();
       container.removeChild(renderer.domElement);
     };
-  }, [focusNextGoalCamera, persistGame, syncStats]);
+  }, [focusNextGoalCamera, persistGame, syncDefenseEngine, syncStats, updateExpansionState]);
 
   // ==================== HANDLERS ====================
 
@@ -729,6 +871,109 @@ export default function CityViewport() {
       }
     } catch {
       setBanner('FULLSCREEN BLOCKED BY BROWSER');
+    }
+  };
+
+  const handleSettleAngryCall = (call: AngryCustomerCall) => {
+    const player = playerRef.current;
+    if (!player) return;
+    if (!player.spendCash(call.settleCost)) {
+      audio.playError();
+      setBanner(`NEED $${call.settleCost} TO SETTLE CUSTOMER COMPLAINT!`);
+      return;
+    }
+
+    const ok =
+      call.source === 'cafe'
+        ? aiRef.current?.settleAngryCall(call.id)
+        : bizRef.current?.settleAngryCall(call.id);
+
+    if (ok) {
+      audio.playUpgradeChime();
+      updateExpansionState((prev) => ({
+        ...prev,
+        missionStats: { ...prev.missionStats, angrySettled: prev.missionStats.angrySettled + 1 },
+      }));
+      setAngryCalls((prev) => prev.filter((c) => c.id !== call.id));
+      setBanner(`CUSTOMER SETTLED FOR $${call.settleCost} AT ${call.locationLabel.toUpperCase()}!`);
+      persistGame();
+    }
+  };
+
+  const handleUpgradeWeapon = () => {
+    const player = playerRef.current;
+    if (!player) return;
+    const cur = expansionRef.current.armyWeaponTier;
+    if (cur >= 5) return;
+    const nextW = ARMY_WEAPONS[cur + 1];
+    if (!player.spendCash(nextW.cost)) {
+      audio.playError();
+      setBanner(`NEED ${formatMoney(nextW.cost)} FOR ${nextW.name.toUpperCase()}`);
+      return;
+    }
+    updateExpansionState((prev) => ({
+      ...prev,
+      armyWeaponTier: (cur + 1) as WeaponTier,
+    }));
+    audio.playUnlockFanfare(false);
+    setBanner(`EQUIPPED ${nextW.name.toUpperCase()} FOR HERO & G TIE ARMY!`);
+    persistGame();
+  };
+
+  const handleRecruitSoldier = () => {
+    const player = playerRef.current;
+    if (!player) return;
+    if (!unlockedIdsRef.current.has('z5_army_barracks')) return;
+    const cur = expansionRef.current.armySquadSize;
+    if (cur >= MAX_ARMY_SQUAD) return;
+    const cost = getArmySoldierCost(cur);
+    if (!player.spendCash(cost)) {
+      audio.playError();
+      setBanner(`NEED ${formatMoney(cost)} TO RECRUIT SOLDIER`);
+      return;
+    }
+    updateExpansionState((prev) => ({
+      ...prev,
+      armySquadSize: cur + 1,
+      missionStats: { ...prev.missionStats, staffHired: prev.missionStats.staffHired + 1 },
+    }));
+    audio.playUpgradeChime();
+    setBanner(`G TIE ARMY SOLDIER #${cur + 1} JOINED YOUR SQUAD!`);
+    persistGame();
+  };
+
+  const handleUpgradeArmor = () => {
+    const player = playerRef.current;
+    if (!player) return;
+    if (!unlockedIdsRef.current.has('z5_army_barracks')) return;
+    const cur = expansionRef.current.armyArmorLevel;
+    if (cur >= MAX_ARMY_ARMOR) return;
+    const cost = getArmyArmorCost(cur);
+    if (!player.spendCash(cost)) {
+      audio.playError();
+      setBanner(`NEED ${formatMoney(cost)} FOR ARMOR LV.${cur + 1}`);
+      return;
+    }
+    updateExpansionState((prev) => ({
+      ...prev,
+      armyArmorLevel: cur + 1,
+    }));
+    audio.playUpgradeChime();
+    setBanner(`ARMY HEAVY ARMOR UPGRADED TO LV.${cur + 1}!`);
+    persistGame();
+  };
+
+  const handleStartFinalWar = () => {
+    const player = playerRef.current;
+    const defense = defenseRef.current;
+    if (!player || !defense) return;
+
+    player.teleportTo(90, 15);
+    setMode('play');
+    setArmyOpen(false);
+    desiredZoomRef.current = 1.25;
+    if (defense.startFinalWar(player.root.position)) {
+      audio.playUnlockFanfare(true);
     }
   };
 
@@ -769,7 +1014,7 @@ export default function CityViewport() {
     if (expansionRef.current.scooterOwned) {
       player.setScooterActive(!player.scooterActive);
       audio.playBrewPop(6);
-      setBanner(player.scooterActive ? 'BREW SCOOTER ACTIVE (1.55X SPEED)' : 'SCOOTER PARKED');
+      setBanner(player.scooterActive ? 'G TIE SCOOTER ACTIVE (1.55X SPEED)' : 'SCOOTER PARKED');
       return;
     }
     if (!player.spendCash(SCOOTER_COST)) {
@@ -780,7 +1025,7 @@ export default function CityViewport() {
     updateExpansionState((prev) => ({ ...prev, scooterOwned: true }));
     player.setScooterActive(true);
     audio.playUnlockFanfare(false);
-    setBanner('ELECTRIC BREW SCOOTER UNLOCKED!');
+    setBanner('G TIE ELECTRIC SCOOTER UNLOCKED!');
     persistGame();
   };
 
@@ -799,7 +1044,7 @@ export default function CityViewport() {
       persistGame();
     } else {
       audio.playError();
-      setBanner(`NEED ${formatMoney(cost)} TO HIRE STAFF`);
+      setBanner(`NEED ${formatMoney(cost)} TO HIRE G TIE STAFF`);
     }
   };
 
@@ -875,6 +1120,7 @@ export default function CityViewport() {
     aiRef.current?.setMaxStackPerProduct(6);
     bizRef.current?.reset();
     bizRef.current?.setMaxStackPerProduct(6);
+    defenseRef.current?.reset();
 
     updateExpansionState((prev) => ({
       ...createDefaultExpansion(),
@@ -882,13 +1128,15 @@ export default function CityViewport() {
       prestigeLevel: nextPrestige,
       activeCity: nextCity,
       scooterOwned: prev.scooterOwned,
+      armyWeaponTier: prev.armyWeaponTier,
     }));
 
     setFinaleOpen(false);
+    setWarVictoryOpen(false);
     setMode('play');
     audio.playUnlockFanfare(true);
     setBanner(
-      `LAUNCHED ${nextCity === 'neon-harbor' ? 'CITY 2: NEON HARBOR' : 'BREW CITY'} — PERMANENT ${fameMult.toFixed(1)}X FAME!`
+      `LAUNCHED ${nextCity === 'neon-harbor' ? 'G TIE NEON HARBOR' : 'G TIE CITY'} — PERMANENT ${fameMult.toFixed(1)}X FAME!`
     );
     syncStats();
     persistGame();
@@ -914,16 +1162,20 @@ export default function CityViewport() {
     bizRef.current?.reset();
     bizRef.current?.setMaxStackPerProduct(6);
     bizRef.current?.syncHiredStaff(fresh.areaStaff);
+    defenseRef.current?.reset();
     effectsRef.current?.reset();
+    setAngryCalls([]);
     setHqStaffOpen(false);
     setUpgradesOpen(false);
     setMissionsOpen(false);
+    setArmyOpen(false);
     setFinaleOpen(false);
+    setWarVictoryOpen(false);
     setOfflineVault(null);
     setMode('play');
     setActiveZone(1);
     setLastSavedText('Reset to fresh save');
-    setBanner('RESET TO ACT 1: STREET TEA CART');
+    setBanner('G TIE 3D • RESET TO ACT 1 TEA CART');
     syncStats();
   };
 
@@ -947,7 +1199,7 @@ export default function CityViewport() {
       setMode('map');
       desiredTargetRef.current.set(x, 0, z);
       desiredZoomRef.current = 1.35;
-      setBanner(`PREVIEWING ${label.toUpperCase()} — BUY PAD READY`);
+      setBanner(`PREVIEWING ${label.toUpperCase()}`);
     }
   };
 
@@ -966,6 +1218,7 @@ export default function CityViewport() {
   const nextGoalLeft = nextGoal ? Math.max(0, nextGoal.cost - nextGoalPaid) : 0;
   const nextGoalPct = nextGoal && nextGoal.cost > 0 ? Math.round((nextGoalPaid / nextGoal.cost) * 100) : 0;
   const activePadPct = hud.activePad ? Math.round((hud.activePad.paid / hud.activePad.cost) * 100) : 0;
+  const bossHpPct = defenseSnap.bossMaxHp > 0 ? Math.round((defenseSnap.bossHp / defenseSnap.bossMaxHp) * 100) : 0;
 
   const nearbySiteRoles = hud.nearbySite
     ? AREA_STAFF_ROLES.filter((r) => r.entityId === hud.nearbySite!.entityId)
@@ -984,8 +1237,8 @@ export default function CityViewport() {
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           {/* Stats Pill */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-900/90 px-2.5 py-1.5 text-white shadow-lg backdrop-blur">
-            <span className="text-xs font-black tracking-wide text-emerald-400">
-              {expansion.activeCity === 'neon-harbor' ? 'NEON HARBOR' : 'BREW CITY'}
+            <span className="text-xs font-black tracking-wide text-teal-300">
+              {expansion.activeCity === 'neon-harbor' ? 'G TIE HARBOR' : 'G TIE CITY'}
             </span>
             <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-extrabold">
               {formatMoney(hud.cash)}
@@ -993,12 +1246,21 @@ export default function CityViewport() {
             <span className="rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
               TRAY {hud.stackCount}/{hud.maxStack}
             </span>
-            <span className="rounded-md bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold">
+            <span className="rounded-md bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold">
               TABLE {staff.z1CounterStock + staff.z2CounterStock}/{staff.maxLaneStack * 3}
             </span>
             <span className="rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold">
               Q {staff.waitingCustomers}
             </span>
+            {defenseSnap.cityWallProtected ? (
+              <span className="rounded-md bg-emerald-700 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200">
+                WALL SAFE
+              </span>
+            ) : unlockedSet.has('z2_cafe_shell') && !defenseSnap.thiefActive && defenseSnap.warPhase === 'peace' ? (
+              <span className="hidden rounded-md bg-rose-900/90 px-1.5 py-0.5 text-[10px] font-bold text-rose-200 sm:inline">
+                RAID {defenseSnap.nextRaidSeconds}s
+              </span>
+            ) : null}
             {fameMult > 1 && (
               <span className="rounded-md bg-fuchsia-600 px-1.5 py-0.5 text-[10px] font-black">
                 FAME {fameMult.toFixed(1)}X
@@ -1051,6 +1313,7 @@ export default function CityViewport() {
               onClick={() => {
                 setHqStaffOpen(false);
                 setUpgradesOpen(false);
+                setArmyOpen(false);
                 setMissionsOpen((v) => !v);
               }}
               className="relative rounded-lg bg-amber-500 px-2 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:bg-amber-400"
@@ -1066,6 +1329,7 @@ export default function CityViewport() {
               onClick={() => {
                 setHqStaffOpen(false);
                 setMissionsOpen(false);
+                setArmyOpen(false);
                 setUpgradesOpen((v) => !v);
               }}
               className="rounded-lg bg-purple-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-purple-500"
@@ -1076,6 +1340,7 @@ export default function CityViewport() {
               onClick={() => {
                 setUpgradesOpen(false);
                 setMissionsOpen(false);
+                setArmyOpen(false);
                 setHqStaffOpen((v) => !v);
               }}
               className="rounded-lg bg-sky-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-sky-500"
@@ -1083,8 +1348,19 @@ export default function CityViewport() {
               HQ Staff ({staff.servers + getTotalAreaStaffCount(expansion.areaStaff) + staff.cleaners})
             </button>
             <button
+              onClick={() => {
+                setUpgradesOpen(false);
+                setMissionsOpen(false);
+                setHqStaffOpen(false);
+                setArmyOpen((v) => !v);
+              }}
+              className="rounded-lg bg-rose-600 px-2 py-1.5 text-[11px] font-extrabold text-white shadow hover:bg-rose-500"
+            >
+              Army/War ({expansion.armySquadSize})
+            </button>
+            <button
               onClick={() => setMode(mode === 'play' ? 'map' : 'play')}
-              className="rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-emerald-500"
+              className="rounded-lg bg-teal-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-teal-500"
             >
               {mode === 'play' ? 'Map' : 'Play'}
             </button>
@@ -1139,7 +1415,11 @@ export default function CityViewport() {
           <div className="ml-auto flex flex-col items-end gap-0.5">
             <div
               className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide shadow backdrop-blur ${
-                rush.active ? 'bg-amber-400 text-slate-950' : 'bg-slate-900/80 text-amber-300'
+                defenseSnap.thiefActive
+                  ? 'animate-pulse bg-rose-600 text-white'
+                  : rush.active
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-slate-900/85 text-amber-300'
               }`}
             >
               {banner}
@@ -1151,6 +1431,50 @@ export default function CityViewport() {
             )}
           </div>
         </div>
+
+        {/* FINAL WAR BOSS HP BAR */}
+        {defenseSnap.warPhase === 'fighting' && (
+          <div className="mx-auto w-full max-w-md rounded-2xl border-2 border-rose-500 bg-slate-950/95 p-2.5 text-white shadow-2xl">
+            <div className="flex items-center justify-between text-[11px] font-black">
+              <span className="text-rose-400">SHADOW BOSS HP</span>
+              <span className="text-amber-300">
+                {defenseSnap.bossHp}/{defenseSnap.bossMaxHp} &bull; GUARDS LEFT: {defenseSnap.enemyGuardsLeft}
+              </span>
+            </div>
+            <div className="mt-1 h-3 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                style={{ width: `${bossHpPct}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-rose-600 to-amber-400 transition-all duration-150"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ANGRY CUSTOMER PHONE CALL SETTLEMENT ALERTS ($10 - $100) */}
+        {angryCalls.length > 0 && !anyModalOpen && (
+          <div className="pointer-events-auto mx-auto flex flex-wrap justify-center gap-1.5">
+            {angryCalls.slice(0, 2).map((call) => (
+              <div
+                key={call.id}
+                className="flex items-center gap-2 rounded-xl border-2 border-amber-400 bg-rose-950/95 px-3 py-1.5 text-white shadow-xl"
+              >
+                <div className="text-[11px]">
+                  <div className="font-black text-amber-300">
+                    CALL! {call.locationLabel} ({call.secondsLeft}s)
+                  </div>
+                  <div className="text-[10px] text-rose-200">No service! Settle now or lose refund</div>
+                </div>
+                <button
+                  onClick={() => handleSettleAngryCall(call)}
+                  disabled={hud.cash < call.settleCost}
+                  className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-black text-slate-950 shadow hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400"
+                >
+                  Settle ${call.settleCost}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Bottom-Left Controls: Camera Zoom/Angle + Scooter */}
@@ -1167,7 +1491,7 @@ export default function CityViewport() {
             <button
               onClick={cycleCameraAngle}
               title="Switch Camera Angle"
-              className="rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-extrabold hover:bg-sky-500"
+              className="rounded-lg bg-teal-600 px-2 py-1 text-[10px] font-extrabold hover:bg-teal-500"
             >
               Cam: {CAMERA_ANGLES[cameraAngle].label}
             </button>
@@ -1226,9 +1550,9 @@ export default function CityViewport() {
 
       {/* On-Site Quick Staff Hire Card when standing inside/near any unlocked building */}
       {mode === 'play' && !anyModalOpen && !hud.activePad && hud.nearbySite && nearbyHasUnmaxed && (
-        <div className="fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-sky-400/70 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
+        <div className="fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-teal-400/70 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="truncate text-[11px] font-extrabold text-sky-300">
+            <span className="truncate text-[11px] font-extrabold text-teal-300">
               {hud.nearbySite.label.toUpperCase()}
             </span>
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
@@ -1270,7 +1594,7 @@ export default function CityViewport() {
         <MiniMap getSnapshot={getMiniMapSnapshot} onExpandMap={() => setMode('map')} />
       )}
 
-      {/* Brew HQ Global Staff & HR Modal */}
+      {/* G Tie HQ Global Staff & HR Modal */}
       <HQStaffModal
         open={hqStaffOpen}
         cash={hud.cash}
@@ -1282,6 +1606,27 @@ export default function CityViewport() {
         onHireCleaner={handleHireCleaner}
         onHireAreaStaff={handleHireAreaStaff}
         onClose={() => setHqStaffOpen(false)}
+      />
+
+      {/* Army Armory & Final War Modal */}
+      <ArmyWarModal
+        open={armyOpen}
+        cash={hud.cash}
+        weaponTier={expansion.armyWeaponTier}
+        squadSize={expansion.armySquadSize}
+        armorLevel={expansion.armyArmorLevel}
+        barracksUnlocked={unlockedSet.has('z5_army_barracks')}
+        cityWallUnlocked={unlockedSet.has('z6_city_wall_gate')}
+        warPhase={defenseSnap.warPhase}
+        onUpgradeWeapon={handleUpgradeWeapon}
+        onRecruitSoldier={handleRecruitSoldier}
+        onUpgradeArmor={handleUpgradeArmor}
+        onStartFinalWar={handleStartFinalWar}
+        onGoToGate={() => {
+          setArmyOpen(false);
+          visitLocation(88, 15, 'G Tie War Gate', true);
+        }}
+        onClose={() => setArmyOpen(false)}
       />
 
       {/* Player & Table Upgrades Modal */}
@@ -1297,7 +1642,7 @@ export default function CityViewport() {
         onSaveNow={() => {
           persistGame();
           audio.playUpgradeChime();
-          setBanner('GAME PROGRESS SAVED!');
+          setBanner('G TIE PROGRESS SAVED!');
         }}
         onClose={() => setUpgradesOpen(false)}
       />
@@ -1317,11 +1662,11 @@ export default function CityViewport() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-3xl border-2 border-emerald-400 bg-slate-900 p-6 text-center text-white shadow-2xl">
             <div className="mx-auto mb-2 inline-block rounded-full bg-emerald-500 px-3 py-1 text-xs font-black text-slate-950">
-              OFFLINE VAULT
+              G TIE OFFLINE VAULT
             </div>
             <h2 className="text-xl font-black text-white">WELCOME BACK, BOSS!</h2>
             <p className="mt-1 text-xs text-slate-300">
-              Your Brew HQ &amp; city staff kept working for{' '}
+              Your G Tie HQ &amp; city staff kept working for{' '}
               <span className="font-bold text-amber-300">
                 {Math.max(1, Math.round(offlineVault.secondsAway / 60))} min
               </span>{' '}
@@ -1345,26 +1690,60 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* Grand Finale & Prestige City 2 (Neon Harbor) Modal */}
+      {/* $5 BILLION FINAL WAR VICTORY MODAL */}
+      {warVictoryOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400 bg-slate-900 p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto mb-2 inline-block rounded-full bg-amber-400 px-3 py-1 text-xs font-black tracking-widest text-slate-950">
+              G TIE • GAMERKIE CHAMPION
+            </div>
+            <h2 className="text-2xl font-black text-emerald-400">SHADOW CITY CONQUERED!</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              Your G Tie Army defeated the Shadow Boss! Both cities now fly the{' '}
+              <span className="font-bold text-teal-300">G Tie • Gamerkie</span> banner!
+            </p>
+            <div className="my-4 rounded-2xl border border-amber-400/50 bg-slate-800 py-3 text-3xl font-black text-amber-300">
+              +{formatMoney(FINAL_WAR_REWARD)}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={handlePrestigeCityTwo}
+                className="flex-1 rounded-xl bg-fuchsia-600 py-2.5 text-xs font-black text-white shadow hover:bg-fuchsia-500"
+              >
+                Prestige City 2
+              </button>
+              <button
+                onClick={() => setWarVictoryOpen(false)}
+                className="flex-1 rounded-xl bg-emerald-500 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400"
+              >
+                Keep Ruling
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Grand Finale & Prestige City 2 Modal */}
       {finaleOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400 bg-slate-900 p-6 text-center text-white shadow-2xl">
             <div className="mx-auto mb-2 inline-block rounded-full bg-amber-400 px-3 py-1 text-xs font-black tracking-widest text-slate-950">
-              CITY OWNER ACHIEVED
+              G TIE CITY OWNER
             </div>
             <h2 className="text-2xl font-black text-emerald-400">
-              {expansion.activeCity === 'neon-harbor' ? 'NEON HARBOR CONQUERED!' : 'WELCOME TO BREW CITY!'}
+              {expansion.activeCity === 'neon-harbor' ? 'G TIE HARBOR CONQUERED!' : 'WELCOME TO G TIE CITY!'}
             </h2>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              Launch your empire into{' '}
+              Build the <span className="font-bold text-amber-300">G Tie City Wall &amp; War Gate</span> to invade
+              Shadow City for $5B, or launch into{' '}
               <span className="font-bold text-sky-300">
-                {expansion.activeCity === 'neon-harbor' ? 'Brew City Prestige+' : 'City 2: Neon Harbor'}
+                {expansion.activeCity === 'neon-harbor' ? 'G Tie City Prestige+' : 'G Tie City 2: Neon Harbor'}
               </span>{' '}
               with a permanent{' '}
               <span className="font-black text-amber-300">
-                {getFameMultiplier(expansion.prestigeLevel + 1).toFixed(1)}x Brand Fame Multiplier
-              </span>{' '}
-              + 10 Achievement Stars!
+                {getFameMultiplier(expansion.prestigeLevel + 1).toFixed(1)}x Fame
+              </span>
+              !
             </p>
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -1400,9 +1779,9 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* Bottom Navigator (Full Map Mode: Acts 1-6 + Fast-Travel to Tea Cart & 4 New Businesses) */}
+      {/* Bottom Navigator (Full Map Mode: Acts 1-6 + Fast-Travel to Tea Cart, 4 Businesses, Police & War Gate) */}
       {mode === 'map' && (
-        <div className="fixed bottom-3 left-1/2 z-20 flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-1.5 rounded-2xl bg-slate-900/90 p-2 shadow-2xl backdrop-blur">
+        <div className="fixed bottom-3 left-1/2 z-20 flex max-w-[96vw] -translate-x-1/2 flex-col items-center gap-1.5 rounded-2xl bg-slate-900/90 p-2 shadow-2xl backdrop-blur">
           <div className="flex flex-wrap justify-center gap-1">
             {([1, 2, 3, 4, 5, 6] as ZoneId[]).map((z) => (
               <button
@@ -1421,8 +1800,8 @@ export default function CityViewport() {
 
           <div className="flex flex-wrap justify-center gap-1 border-t border-slate-700/80 pt-1.5">
             <button
-              onClick={() => visitLocation(0, 3.6, 'Street Tea Cart', true)}
-              className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-600"
+              onClick={() => visitLocation(0, 3.6, 'G Tie Tea Cart', true)}
+              className="rounded-lg bg-teal-700 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-teal-600"
             >
               Go: Tea Cart
             </button>
@@ -1449,6 +1828,12 @@ export default function CityViewport() {
                 </button>
               );
             })}
+            <button
+              onClick={() => visitLocation(86, 15, 'Shadow War Gate', true)}
+              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-rose-500"
+            >
+              Go: War Gate
+            </button>
           </div>
         </div>
       )}
