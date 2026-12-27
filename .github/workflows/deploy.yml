@@ -1,4 +1,4 @@
-name: Deploy Brew Empire to GitHub Pages
+name: Deploy G Tie to GitHub Pages
 on:
   push:
     branches: ['main']
@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Pages
         id: pages
@@ -33,8 +33,6 @@ jobs:
         run: npm install
 
       - name: Build static export
-        env:
-          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: npm run build
 
       - name: Disable Jekyll for _next assets
