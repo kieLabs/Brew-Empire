@@ -92,6 +92,8 @@ export default function CityViewport() {
   const hrAutoOpenedRef = useRef(false);
   const hqAutoOpenedRef = useRef(false);
   const barracksAutoOpenedRef = useRef(false);
+  const serverBootPopupShownRef = useRef(false);
+  const serverReadyPopupShownRef = useRef(false);
   const upgradesRef = useRef<UpgradeLevels>({ ...DEFAULT_UPGRADES });
   const expansionRef = useRef<ExpansionDataV1>(createDefaultExpansion());
   const unlockedIdsRef = useRef<Set<string>>(new Set());
@@ -123,6 +125,7 @@ export default function CityViewport() {
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [armyOpen, setArmyOpen] = useState(false);
+  const [buyServerPopupOpen, setBuyServerPopupOpen] = useState(false);
   const [finaleOpen, setFinaleOpen] = useState(false);
   const [warVictoryOpen, setWarVictoryOpen] = useState(false);
   const [offlineVault, setOfflineVault] = useState<{ secondsAway: number; earned: number } | null>(null);
@@ -362,13 +365,47 @@ export default function CityViewport() {
   }, [cameraAngle]);
 
   const anyModalOpen =
-    hqStaffOpen || upgradesOpen || missionsOpen || armyOpen || finaleOpen || warVictoryOpen || Boolean(offlineVault);
+    hqStaffOpen ||
+    upgradesOpen ||
+    missionsOpen ||
+    armyOpen ||
+    buyServerPopupOpen ||
+    finaleOpen ||
+    warVictoryOpen ||
+    Boolean(offlineVault);
+
   useEffect(() => {
     if (anyModalOpen) {
       joystickRef.current.x = 0;
       joystickRef.current.z = 0;
     }
   }, [anyModalOpen]);
+
+  // First-time "BUY SERVER" Popup:
+  // 1) Opens cleanly at game start when player has 0 servers (so first goal is crystal clear)
+  // 2) Auto-opens once again the moment player earns enough cash to buy their 1st G Tie Server!
+  useEffect(() => {
+    if (staff.servers > 0 || offlineVault) return;
+
+    if (!serverBootPopupShownRef.current) {
+      const t = window.setTimeout(() => {
+        if (!serverBootPopupShownRef.current && (aiRef.current?.getSnapshot().servers ?? 0) === 0) {
+          serverBootPopupShownRef.current = true;
+          setBuyServerPopupOpen(true);
+        }
+      }, 650);
+      return () => window.clearTimeout(t);
+    }
+
+    if (
+      !serverReadyPopupShownRef.current &&
+      hud.cash >= staff.serverCost &&
+      !anyModalOpen
+    ) {
+      serverReadyPopupShownRef.current = true;
+      setBuyServerPopupOpen(true);
+    }
+  }, [staff.servers, staff.serverCost, hud.cash, offlineVault, anyModalOpen]);
 
   useEffect(() => {
     setMuted(audio.initMuteFromStorage());
@@ -606,7 +643,6 @@ export default function CityViewport() {
     syncDefenseEngine(loadedExp);
     syncStats();
 
-    // Poll Angry Calls & Defense/War HUD smoothly 3x/sec
     const hudPollTimer = window.setInterval(() => {
       const calls = [...ai.getAngryCalls(), ...biz.getAngryCalls()];
       setAngryCalls(calls);
@@ -726,7 +762,6 @@ export default function CityViewport() {
       if (keys.has('a') || keys.has('arrowleft')) moveX -= 1;
       if (keys.has('d') || keys.has('arrowright')) moveX += 1;
 
-      // Auto-march Hero into Shadow City during Final War if player isn't manually steering!
       if (modeRef.current === 'play' && defense.isWarActive() && Math.hypot(moveX, moveZ) < 0.05) {
         const warTarget = defense.getWarMarchTarget();
         if (warTarget) {
@@ -1041,10 +1076,11 @@ export default function CityViewport() {
         missionStats: { ...prev.missionStats, staffHired: prev.missionStats.staffHired + 1 },
       }));
       audio.playUpgradeChime();
+      setBuyServerPopupOpen(false);
       persistGame();
     } else {
       audio.playError();
-      setBanner(`NEED ${formatMoney(cost)} TO HIRE G TIE STAFF`);
+      setBanner(`NEED ${formatMoney(cost)} TO HIRE G TIE SERVER`);
     }
   };
 
@@ -1102,7 +1138,7 @@ export default function CityViewport() {
       claimedMissions: [...prev.claimedMissions, mission.id],
     }));
     audio.playUnlockFanfare(false);
-    setBanner(`MISSION COMPLETE: +${formatMoney(mission.cashReward)} & +${mission.starReward}★!`);
+    setBanner(`MISSION CLAIMED: +${formatMoney(mission.cashReward)} & +${mission.starReward}★!`);
     persistGame();
   };
 
@@ -1121,6 +1157,9 @@ export default function CityViewport() {
     bizRef.current?.reset();
     bizRef.current?.setMaxStackPerProduct(6);
     defenseRef.current?.reset();
+
+    serverBootPopupShownRef.current = false;
+    serverReadyPopupShownRef.current = false;
 
     updateExpansionState((prev) => ({
       ...createDefaultExpansion(),
@@ -1164,11 +1203,14 @@ export default function CityViewport() {
     bizRef.current?.syncHiredStaff(fresh.areaStaff);
     defenseRef.current?.reset();
     effectsRef.current?.reset();
+    serverBootPopupShownRef.current = false;
+    serverReadyPopupShownRef.current = false;
     setAngryCalls([]);
     setHqStaffOpen(false);
     setUpgradesOpen(false);
     setMissionsOpen(false);
     setArmyOpen(false);
+    setBuyServerPopupOpen(true);
     setFinaleOpen(false);
     setWarVictoryOpen(false);
     setOfflineVault(null);
@@ -1208,11 +1250,13 @@ export default function CityViewport() {
   const managed = computeManagedCityIncomePerSec(unlockedSet, expansion.areaStaff);
   const boostedPassive = Math.round(managed.totalBasePerSec * effectiveMult);
 
-  const readyMissionCount = DAILY_MISSIONS.filter(
+  const readyMissions = DAILY_MISSIONS.filter(
     (m) =>
       !expansion.claimedMissions.includes(m.id) &&
       (expansion.missionStats[m.statKey] ?? 0) >= m.target
-  ).length;
+  );
+  const readyMissionCount = readyMissions.length;
+  const firstReadyMission = readyMissions[0] ?? null;
 
   const nextGoalPaid = nextGoal ? playerRef.current?.getPaidForEntity(nextGoal.id) ?? 0 : 0;
   const nextGoalLeft = nextGoal ? Math.max(0, nextGoal.cost - nextGoalPaid) : 0;
@@ -1232,174 +1276,172 @@ export default function CityViewport() {
       {/* Anywhere Screen Drag Movement */}
       <VirtualJoystick inputRef={joystickRef} visible={mode === 'play' && !anyModalOpen} />
 
-      {/* ZERO-OVERLAP TOP HUD */}
-      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex flex-col gap-1.5 p-2">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {/* Stats Pill */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-900/90 px-2.5 py-1.5 text-white shadow-lg backdrop-blur">
-            <span className="text-xs font-black tracking-wide text-teal-300">
-              {expansion.activeCity === 'neon-harbor' ? 'G TIE HARBOR' : 'G TIE CITY'}
+      {/* ZERO-OVERLAP FIXED SINGLE-LINE TOP HUD */}
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex flex-col gap-1 p-1.5 sm:p-2">
+        {/* Line 1: Strictly Single-Line Stats Bar */}
+        <div className="pointer-events-auto flex w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl bg-slate-900/90 px-2 py-1 text-white shadow-lg backdrop-blur">
+          <span className="shrink-0 whitespace-nowrap text-[11px] font-black tracking-wide text-teal-300">
+            {expansion.activeCity === 'neon-harbor' ? 'G TIE HARBOR' : 'G TIE CITY'}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-600 px-1.5 py-0.5 text-[11px] font-extrabold">
+            {formatMoney(hud.cash)}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+            TRAY {hud.stackCount}/{hud.maxStack}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded-md bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold">
+            TABLE {staff.z1CounterStock + staff.z2CounterStock}/{staff.maxLaneStack * 3}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold">
+            Q {staff.waitingCustomers}
+          </span>
+          {defenseSnap.cityWallProtected ? (
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-700 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200">
+              WALL SAFE
             </span>
-            <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-extrabold">
-              {formatMoney(hud.cash)}
+          ) : unlockedSet.has('z2_cafe_shell') && !defenseSnap.thiefActive && defenseSnap.warPhase === 'peace' ? (
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-rose-900/90 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">
+              RAID {defenseSnap.nextRaidSeconds}s
             </span>
-            <span className="rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
-              TRAY {hud.stackCount}/{hud.maxStack}
+          ) : null}
+          {fameMult > 1 && (
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-fuchsia-600 px-1.5 py-0.5 text-[10px] font-black">
+              {fameMult.toFixed(1)}X
             </span>
-            <span className="rounded-md bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold">
-              TABLE {staff.z1CounterStock + staff.z2CounterStock}/{staff.maxLaneStack * 3}
+          )}
+          {rush.active && (
+            <span className="shrink-0 whitespace-nowrap animate-pulse rounded-md bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+              2X {rush.secondsLeft}s
             </span>
-            <span className="rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold">
-              Q {staff.waitingCustomers}
+          )}
+          {staff.dirtyTables > 0 && (
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold">
+              MESS {staff.dirtyTables}
             </span>
-            {defenseSnap.cityWallProtected ? (
-              <span className="rounded-md bg-emerald-700 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200">
-                WALL SAFE
-              </span>
-            ) : unlockedSet.has('z2_cafe_shell') && !defenseSnap.thiefActive && defenseSnap.warPhase === 'peace' ? (
-              <span className="hidden rounded-md bg-rose-900/90 px-1.5 py-0.5 text-[10px] font-bold text-rose-200 sm:inline">
-                RAID {defenseSnap.nextRaidSeconds}s
-              </span>
-            ) : null}
-            {fameMult > 1 && (
-              <span className="rounded-md bg-fuchsia-600 px-1.5 py-0.5 text-[10px] font-black">
-                FAME {fameMult.toFixed(1)}X
-              </span>
-            )}
-            {rush.active && (
-              <span className="animate-pulse rounded-md bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
-                2X {rush.secondsLeft}s
-              </span>
-            )}
-            {staff.dirtyTables > 0 && (
-              <span className="rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold">
-                MESS {staff.dirtyTables}
-              </span>
-            )}
-            <span className="hidden rounded-md bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold lg:inline">
-              CITY {stats.percent}% {boostedPassive > 0 ? `(+${formatMoney(boostedPassive)}/s)` : ''}
-            </span>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
-            <button
-              onClick={() => {
-                const nextPhase = cityRef.current?.cycleTimeOfDay();
-                if (nextPhase) {
-                  dayPhaseRef.current = nextPhase;
-                  setDayPhase(nextPhase);
-                }
-              }}
-              className="rounded-lg bg-indigo-900/90 px-2 py-1.5 text-[11px] font-bold text-amber-200 shadow hover:bg-indigo-800"
-            >
-              {dayPhase}
-            </button>
-            <button
-              onClick={handleToggleFullscreen}
-              className="rounded-lg bg-slate-900/90 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-slate-800"
-            >
-              {isFullscreen ? 'Exit' : 'Full'}
-            </button>
-            <button
-              onClick={() => setMuted(audio.toggleMute())}
-              className={`rounded-lg px-2 py-1.5 text-[11px] font-bold shadow ${
-                muted ? 'bg-rose-600 text-white' : 'bg-slate-900/90 text-emerald-300'
-              }`}
-            >
-              {muted ? 'Mute' : 'SFX'}
-            </button>
-            <button
-              onClick={() => {
-                setHqStaffOpen(false);
-                setUpgradesOpen(false);
-                setArmyOpen(false);
-                setMissionsOpen((v) => !v);
-              }}
-              className="relative rounded-lg bg-amber-500 px-2 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:bg-amber-400"
-            >
-              ★ {expansion.stars}
-              {readyMissionCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[9px] font-black text-white">
-                  {readyMissionCount}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => {
-                setHqStaffOpen(false);
-                setMissionsOpen(false);
-                setArmyOpen(false);
-                setUpgradesOpen((v) => !v);
-              }}
-              className="rounded-lg bg-purple-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-purple-500"
-            >
-              Upgrades
-            </button>
-            <button
-              onClick={() => {
-                setUpgradesOpen(false);
-                setMissionsOpen(false);
-                setArmyOpen(false);
-                setHqStaffOpen((v) => !v);
-              }}
-              className="rounded-lg bg-sky-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-sky-500"
-            >
-              HQ Staff ({staff.servers + getTotalAreaStaffCount(expansion.areaStaff) + staff.cleaners})
-            </button>
-            <button
-              onClick={() => {
-                setUpgradesOpen(false);
-                setMissionsOpen(false);
-                setHqStaffOpen(false);
-                setArmyOpen((v) => !v);
-              }}
-              className="rounded-lg bg-rose-600 px-2 py-1.5 text-[11px] font-extrabold text-white shadow hover:bg-rose-500"
-            >
-              Army/War ({expansion.armySquadSize})
-            </button>
-            <button
-              onClick={() => setMode(mode === 'play' ? 'map' : 'play')}
-              className="rounded-lg bg-teal-600 px-2 py-1.5 text-[11px] font-bold text-white shadow hover:bg-teal-500"
-            >
-              {mode === 'play' ? 'Map' : 'Play'}
-            </button>
-            {cityHallOwned && (
-              <button
-                onClick={() => setFinaleOpen(true)}
-                className="rounded-lg bg-fuchsia-600 px-2 py-1.5 text-[11px] font-extrabold text-white shadow hover:bg-fuchsia-500"
-              >
-                City 2
-              </button>
-            )}
-            <button
-              onClick={handleReset}
-              className="rounded-lg bg-slate-800 px-2 py-1.5 text-[11px] font-bold text-slate-200 shadow"
-            >
-              Reset
-            </button>
-          </div>
+          )}
+          <span className="ml-auto shrink-0 whitespace-nowrap rounded-md bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold">
+            CITY {stats.percent}% {boostedPassive > 0 ? `(+${formatMoney(boostedPassive)}/s)` : ''}
+          </span>
         </div>
 
-        {/* Row 2: Dedicated NEXT BUY Box + Status Line */}
-        <div className="flex flex-wrap items-start justify-between gap-2">
+        {/* Line 2: Strictly Single-Line Action Tab Bar (NEVER wraps to 2 lines!) */}
+        <div className="pointer-events-auto flex w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar">
+          <button
+            onClick={() => {
+              const nextPhase = cityRef.current?.cycleTimeOfDay();
+              if (nextPhase) {
+                dayPhaseRef.current = nextPhase;
+                setDayPhase(nextPhase);
+              }
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-indigo-900/90 px-2 py-1 text-[10px] font-bold text-amber-200 shadow hover:bg-indigo-800"
+          >
+            {dayPhase}
+          </button>
+          <button
+            onClick={handleToggleFullscreen}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-slate-900/90 px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-slate-800"
+          >
+            {isFullscreen ? 'Exit' : 'Full'}
+          </button>
+          <button
+            onClick={() => setMuted(audio.toggleMute())}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-bold shadow ${
+              muted ? 'bg-rose-600 text-white' : 'bg-slate-900/90 text-emerald-300'
+            }`}
+          >
+            {muted ? 'Mute' : 'SFX'}
+          </button>
+          <button
+            onClick={() => {
+              setHqStaffOpen(false);
+              setUpgradesOpen(false);
+              setArmyOpen(false);
+              setMissionsOpen((v) => !v);
+            }}
+            className="relative shrink-0 whitespace-nowrap rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-extrabold text-slate-950 shadow hover:bg-amber-400"
+          >
+            ★ {expansion.stars}
+            {readyMissionCount > 0 && (
+              <span className="ml-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                {readyMissionCount}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setHqStaffOpen(false);
+              setMissionsOpen(false);
+              setArmyOpen(false);
+              setUpgradesOpen((v) => !v);
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-purple-600 px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-purple-500"
+          >
+            Upgrades
+          </button>
+          <button
+            onClick={() => {
+              setUpgradesOpen(false);
+              setMissionsOpen(false);
+              setArmyOpen(false);
+              setHqStaffOpen((v) => !v);
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-sky-500"
+          >
+            Staff ({staff.servers + getTotalAreaStaffCount(expansion.areaStaff) + staff.cleaners})
+          </button>
+          <button
+            onClick={() => {
+              setUpgradesOpen(false);
+              setMissionsOpen(false);
+              setHqStaffOpen(false);
+              setArmyOpen((v) => !v);
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-extrabold text-white shadow hover:bg-rose-500"
+          >
+            War ({expansion.armySquadSize})
+          </button>
+          <button
+            onClick={() => setMode(mode === 'play' ? 'map' : 'play')}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-teal-600 px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-teal-500"
+          >
+            {mode === 'play' ? 'Map' : 'Play'}
+          </button>
+          {cityHallOwned && (
+            <button
+              onClick={() => setFinaleOpen(true)}
+              className="shrink-0 whitespace-nowrap rounded-lg bg-fuchsia-600 px-2 py-1 text-[10px] font-extrabold text-white shadow hover:bg-fuchsia-500"
+            >
+              City 2
+            </button>
+          )}
+          <button
+            onClick={handleReset}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 shadow"
+          >
+            Reset
+          </button>
+        </div>
+
+        {/* Line 3: Compact NEXT BUY Box + Status Line / Quick Claim (Top-Safe, Never Hits Bottom Map) */}
+        <div className="flex items-start justify-between gap-1.5">
           {nextGoal && (
             <button
               onClick={focusNextGoalCamera}
-              className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-400/80 bg-slate-900/90 px-2.5 py-1.5 text-left text-white shadow-xl backdrop-blur transition hover:bg-slate-800"
+              className="pointer-events-auto flex max-w-[185px] sm:max-w-[225px] items-center gap-1.5 rounded-xl border border-amber-400/80 bg-slate-900/90 px-2 py-1 text-left text-white shadow-lg backdrop-blur transition hover:bg-slate-800"
             >
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-400 text-sm font-black text-slate-950">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-400 text-xs font-black text-slate-950">
                 &rarr;
               </div>
-              <div className="min-w-[130px]">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tracking-wider text-amber-300">
-                  <span>NEXT BUY • ACT {nextGoal.zone}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1 text-[9px] font-extrabold tracking-wider text-amber-300">
+                  <span>ACT {nextGoal.zone}</span>
                   <span>{formatMoney(nextGoal.cost)}</span>
                 </div>
-                <div className="truncate text-xs font-extrabold text-white">{nextGoal.label}</div>
+                <div className="truncate text-[11px] font-extrabold text-white">{nextGoal.label}</div>
                 {nextGoalPaid > 0 && (
                   <div className="mt-0.5">
-                    <div className="flex justify-between text-[9px] font-bold">
+                    <div className="flex justify-between text-[8px] font-bold">
                       <span className="text-emerald-300">Paid {formatMoney(nextGoalPaid)}</span>
                       <span className="text-rose-300">Left {formatMoney(nextGoalLeft)}</span>
                     </div>
@@ -1412,9 +1454,9 @@ export default function CityViewport() {
             </button>
           )}
 
-          <div className="ml-auto flex flex-col items-end gap-0.5">
+          <div className="ml-auto flex max-w-[52%] flex-col items-end gap-1">
             <div
-              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide shadow backdrop-blur ${
+              className={`max-w-full truncate rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide shadow backdrop-blur ${
                 defenseSnap.thiefActive
                   ? 'animate-pulse bg-rose-600 text-white'
                   : rush.active
@@ -1424,24 +1466,32 @@ export default function CityViewport() {
             >
               {banner}
             </div>
-            {mode === 'play' && (
-              <div className="hidden rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-semibold text-slate-800 shadow sm:block">
-                {hud.hint}
-              </div>
+
+            {/* Zero-Overlap Quick Mission Claim Pill right at top-right */}
+            {firstReadyMission && !anyModalOpen && (
+              <button
+                onClick={() => handleClaimMission(firstReadyMission)}
+                className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-400 px-2.5 py-1 text-[10px] font-black text-slate-950 shadow-lg hover:bg-amber-300"
+              >
+                <span>CLAIM: +{formatMoney(firstReadyMission.cashReward)}</span>
+                <span className="rounded bg-slate-950 px-1 py-0.5 text-[9px] text-amber-300">
+                  +{firstReadyMission.starReward}★
+                </span>
+              </button>
             )}
           </div>
         </div>
 
         {/* FINAL WAR BOSS HP BAR */}
         {defenseSnap.warPhase === 'fighting' && (
-          <div className="mx-auto w-full max-w-md rounded-2xl border-2 border-rose-500 bg-slate-950/95 p-2.5 text-white shadow-2xl">
+          <div className="mx-auto w-full max-w-md rounded-2xl border-2 border-rose-500 bg-slate-950/95 p-2 text-white shadow-2xl">
             <div className="flex items-center justify-between text-[11px] font-black">
               <span className="text-rose-400">SHADOW BOSS HP</span>
               <span className="text-amber-300">
-                {defenseSnap.bossHp}/{defenseSnap.bossMaxHp} &bull; GUARDS LEFT: {defenseSnap.enemyGuardsLeft}
+                {defenseSnap.bossHp}/{defenseSnap.bossMaxHp} &bull; GUARDS: {defenseSnap.enemyGuardsLeft}
               </span>
             </div>
-            <div className="mt-1 h-3 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 style={{ width: `${bossHpPct}%` }}
                 className="h-full rounded-full bg-gradient-to-r from-rose-600 to-amber-400 transition-all duration-150"
@@ -1456,18 +1506,18 @@ export default function CityViewport() {
             {angryCalls.slice(0, 2).map((call) => (
               <div
                 key={call.id}
-                className="flex items-center gap-2 rounded-xl border-2 border-amber-400 bg-rose-950/95 px-3 py-1.5 text-white shadow-xl"
+                className="flex items-center gap-2 rounded-xl border-2 border-amber-400 bg-rose-950/95 px-2.5 py-1 text-white shadow-xl"
               >
-                <div className="text-[11px]">
+                <div className="text-[10px]">
                   <div className="font-black text-amber-300">
                     CALL! {call.locationLabel} ({call.secondsLeft}s)
                   </div>
-                  <div className="text-[10px] text-rose-200">No service! Settle now or lose refund</div>
+                  <div className="text-[9px] text-rose-200">No service! Settle now</div>
                 </div>
                 <button
                   onClick={() => handleSettleAngryCall(call)}
                   disabled={hud.cash < call.settleCost}
-                  className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-black text-slate-950 shadow hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400"
+                  className="rounded-lg bg-amber-400 px-2 py-1 text-[10px] font-black text-slate-950 shadow hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400"
                 >
                   Settle ${call.settleCost}
                 </button>
@@ -1479,12 +1529,12 @@ export default function CityViewport() {
 
       {/* Bottom-Left Controls: Camera Zoom/Angle + Scooter */}
       {!anyModalOpen && (
-        <div className="fixed bottom-3 left-3 z-20 flex flex-col items-start gap-1.5">
+        <div className="fixed bottom-2.5 left-2.5 z-20 flex flex-col items-start gap-1.5">
           <div className="flex items-center gap-1 rounded-xl border border-white/35 bg-slate-900/85 p-1 text-white shadow-xl backdrop-blur">
             <button
               onClick={() => adjustZoom(-0.2)}
               title="Zoom Closer"
-              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-black hover:bg-slate-700"
+              className="rounded-lg bg-slate-800 px-2 py-1 text-xs font-black hover:bg-slate-700"
             >
               +
             </button>
@@ -1498,7 +1548,7 @@ export default function CityViewport() {
             <button
               onClick={() => adjustZoom(0.2)}
               title="Zoom Farther"
-              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-black hover:bg-slate-700"
+              className="rounded-lg bg-slate-800 px-2 py-1 text-xs font-black hover:bg-slate-700"
             >
               &minus;
             </button>
@@ -1507,7 +1557,7 @@ export default function CityViewport() {
           {mode === 'play' && (
             <button
               onClick={handleBuyOrToggleScooter}
-              className={`rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold shadow-xl transition ${
+              className={`rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold shadow-xl transition ${
                 expansion.scooterOwned
                   ? hud.scooterActive
                     ? 'border-amber-300 bg-amber-400 text-slate-950'
@@ -1517,68 +1567,65 @@ export default function CityViewport() {
             >
               {expansion.scooterOwned
                 ? hud.scooterActive
-                  ? 'Scooter: ON (1.55x)'
-                  : 'Ride Scooter [E]'
-                : `Buy Scooter (${formatMoney(SCOOTER_COST)})`}
+                  ? 'Scooter: ON'
+                  : 'Ride Scooter'
+                : `Scooter (${formatMoney(SCOOTER_COST)})`}
             </button>
           )}
         </div>
       )}
 
-      {/* Live Pad Investment Tracker Card */}
-      {mode === 'play' && hud.activePad && (
-        <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-emerald-400/60 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
-          <div className="flex items-center justify-between text-xs font-extrabold">
+      {/* ZERO-OVERLAP Live Pad Investment Tracker (Positioned safely ABOVE Mobile Map & Scooter!) */}
+      {mode === 'play' && !anyModalOpen && hud.activePad && (
+        <div className="pointer-events-none fixed bottom-[112px] sm:bottom-3 left-1/2 z-20 w-[250px] sm:w-72 -translate-x-1/2 rounded-2xl border border-emerald-400/60 bg-slate-900/95 p-2.5 text-white shadow-2xl backdrop-blur">
+          <div className="flex items-center justify-between text-[11px] font-extrabold">
             <span className="truncate text-emerald-400">{hud.activePad.label.toUpperCase()}</span>
             <span className="text-amber-300">{activePadPct}%</span>
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] font-bold">
+          <div className="mt-1 flex items-center justify-between text-[10px] font-bold">
             <span className="text-emerald-300">Invested: {formatMoney(hud.activePad.paid)}</span>
             <span className="text-rose-300">Left: {formatMoney(hud.activePad.remaining)}</span>
           </div>
-          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-700">
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-700">
             <div
               style={{ width: `${activePadPct}%` }}
               className="h-full rounded-full bg-emerald-400 transition-all duration-150"
             />
           </div>
-          <div className="mt-1 text-center text-[10px] text-slate-400">
-            Total Price: {formatMoney(hud.activePad.cost)}
-          </div>
         </div>
       )}
 
-      {/* On-Site Quick Staff Hire Card when standing inside/near any unlocked building */}
+      {/* ZERO-OVERLAP On-Site Quick Staff Hire Card (Positioned safely ABOVE Mobile Map & Scooter!) */}
       {mode === 'play' && !anyModalOpen && !hud.activePad && hud.nearbySite && nearbyHasUnmaxed && (
-        <div className="fixed bottom-4 left-1/2 z-20 w-72 -translate-x-1/2 rounded-2xl border border-teal-400/70 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="truncate text-[11px] font-extrabold text-teal-300">
+        <div className="fixed bottom-[112px] sm:bottom-3 left-1/2 z-20 w-[264px] sm:w-72 -translate-x-1/2 rounded-2xl border border-teal-400/70 bg-slate-900/95 p-2.5 text-white shadow-2xl backdrop-blur">
+          <div className="mb-1 flex items-center justify-between">
+            <span className="truncate text-[10px] font-extrabold text-teal-300">
               {hud.nearbySite.label.toUpperCase()}
             </span>
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
               {hasZoneHRManager(hud.nearbySite.zone, expansion.areaStaff) ? 'HR ACTIVE' : 'HIRE HERE'}
             </span>
           </div>
-          <div className="space-y-1.5">
-            {nearbySiteRoles.map((role) => {
+          <div className="space-y-1">
+            {nearbySiteRoles.slice(0, 2).map((role) => {
               const count = expansion.areaStaff[role.id] ?? 0;
               if (count >= role.maxCount) return null;
               const cost = getAreaStaffCost(role, count);
               const canAfford = hud.cash >= cost;
               return (
-                <div key={role.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-800/90 px-2.5 py-1.5">
+                <div key={role.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-800/90 px-2 py-1">
                   <div className="min-w-0">
-                    <div className="truncate text-[11px] font-bold text-white">
+                    <div className="truncate text-[10px] font-bold text-white">
                       {role.roleTitle} ({count}/{role.maxCount})
                     </div>
-                    <div className="text-[10px] font-semibold text-emerald-300">
-                      +{formatMoney(role.incomePerSec)}/s &bull; Auto-runs branch
+                    <div className="text-[9px] font-semibold text-emerald-300">
+                      +{formatMoney(role.incomePerSec)}/s &bull; Auto-runs
                     </div>
                   </div>
                   <button
                     onClick={() => handleHireAreaStaff(role)}
                     disabled={!canAfford}
-                    className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 disabled:bg-slate-700 disabled:text-slate-400"
+                    className="shrink-0 rounded-lg bg-emerald-500 px-2 py-1 text-[10px] font-extrabold text-slate-950 disabled:bg-slate-700 disabled:text-slate-400"
                   >
                     {formatMoney(cost)}
                   </button>
@@ -1592,6 +1639,50 @@ export default function CityViewport() {
       {/* Compact Live Mini-Map */}
       {mode === 'play' && !anyModalOpen && (
         <MiniMap getSnapshot={getMiniMapSnapshot} onExpandMap={() => setMode('map')} />
+      )}
+
+      {/* FIRST-TIME "BUY SERVER" POP-UP */}
+      {buyServerPopupOpen && staff.servers === 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl border-2 border-teal-400 bg-slate-900 p-5 text-center text-white shadow-2xl">
+            <div className="mx-auto mb-2 inline-block rounded-full bg-teal-500 px-3 py-1 text-[11px] font-black tracking-wider text-slate-950">
+              FIRST STEP • G TIE STAFF
+            </div>
+            <h2 className="text-xl font-black text-white">BUY YOUR FIRST SERVER</h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+              Hire a <span className="font-bold text-amber-300">G Tie Cashier</span> (White Dress &amp; Red Cap) to
+              automatically serve customers at the counter and earn cash while you brew!
+            </p>
+            <div className="my-4 rounded-2xl border border-slate-700 bg-slate-800/90 p-3">
+              <div className="text-xs font-bold text-slate-400">G Tie Counter Cashier</div>
+              <div className="mt-1 text-2xl font-black text-emerald-400">{formatMoney(staff.serverCost)}</div>
+              <div className="mt-1 text-[11px] font-semibold text-slate-300">
+                Your Cash: <span className="text-amber-300">{formatMoney(hud.cash)}</span>
+                {hud.cash < staff.serverCost && (
+                  <span className="text-rose-300">
+                    {' '}
+                    (Need {formatMoney(staff.serverCost - hud.cash)} more)
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setBuyServerPopupOpen(false)}
+                className="flex-1 rounded-xl bg-slate-800 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-700"
+              >
+                {hud.cash >= staff.serverCost ? 'Later' : 'Play & Earn'}
+              </button>
+              <button
+                onClick={handleHireShopServer}
+                disabled={hud.cash < staff.serverCost}
+                className="flex-1 rounded-xl bg-emerald-500 py-2.5 text-xs font-black text-slate-950 shadow hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-400"
+              >
+                Buy Server ({formatMoney(staff.serverCost)})
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* G Tie HQ Global Staff & HR Modal */}
@@ -1779,7 +1870,7 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* Bottom Navigator (Full Map Mode: Acts 1-6 + Fast-Travel to Tea Cart, 4 Businesses, Police & War Gate) */}
+      {/* Bottom Navigator (Full Map Mode) */}
       {mode === 'map' && (
         <div className="fixed bottom-3 left-1/2 z-20 flex max-w-[96vw] -translate-x-1/2 flex-col items-center gap-1.5 rounded-2xl bg-slate-900/90 p-2 shadow-2xl backdrop-blur">
           <div className="flex flex-wrap justify-center gap-1">
