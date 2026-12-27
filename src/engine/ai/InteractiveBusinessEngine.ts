@@ -7,6 +7,7 @@ import {
 } from '@/data/businesses/four-new-businesses';
 import { CITY_PALETTE } from '@/data/cities/city1-brew-city';
 import { CityBuilder } from '@/engine/city/CityBuilder';
+import { drawRoundedRect, getSharedBoxGeo, getSharedCylGeo } from '@/engine/city/Materials';
 import { buildDetailedHumanoid, HumanoidRig } from '@/engine/city/HumanoidBuilder';
 import { MiniMapActor } from '@/engine/ai/AISystem';
 import { AngryCustomerCall } from '@/engine/save/EmpireExpansionStore';
@@ -83,6 +84,8 @@ export interface InteractiveBusinessCallbacks {
 }
 
 const CUSTOMER_SHIRTS = [0x2563eb, 0x9333ea, 0x0d9488, 0xea580c, 0x16a34a, 0x0284c7, 0xd97706];
+const SHARED_BIZ_BUBBLE_GEO = new THREE.PlaneGeometry(1.6, 0.52);
+const SHARED_BIZ_TAG_GEO = new THREE.PlaneGeometry(1.7, 0.42);
 
 export class InteractiveBusinessEngine {
   private readonly city: CityBuilder;
@@ -160,26 +163,29 @@ export class InteractiveBusinessEngine {
     const key = `${text}_${bg}_${fg}`;
     if (!this.bubbleCache.has(key)) {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 88;
-      const ctx = canvas.getContext('2d')!;
+      canvas.width = 128;
+      canvas.height = 44;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = bg;
+        drawRoundedRect(ctx, 3, 3, 122, 38, 10);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#0F172A';
+        ctx.stroke();
 
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.roundRect(6, 6, 244, 76, 22);
-      ctx.fill();
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = '#0F172A';
-      ctx.stroke();
-
-      ctx.fillStyle = fg;
-      ctx.font = 'bold 25px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, 128, 45);
+        ctx.fillStyle = fg;
+        ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 64, 22);
+      }
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       this.bubbleCache.set(key, new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
     }
     return this.bubbleCache.get(key)!;
@@ -192,128 +198,118 @@ export class InteractiveBusinessEngine {
     switch (productId) {
       case 'wood_log': {
         [-0.12, 0.12].forEach((ox) => {
-          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.52, 8), mats.wood);
+          const log = new THREE.Mesh(getSharedCylGeo(0.11, 0.11, 0.52, 6), mats.wood);
           log.rotation.z = Math.PI / 2;
           log.position.set(0, 0.12, ox);
           g.add(log);
         });
-        const topLog = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.52, 8), mats.woodLight);
+        const topLog = new THREE.Mesh(getSharedCylGeo(0.11, 0.11, 0.52, 6), mats.woodLight);
         topLog.rotation.z = Math.PI / 2;
         topLog.position.set(0, 0.23, 0);
         g.add(topLog);
         break;
       }
       case 'wood_chair': {
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.36), mats.woodLight);
+        const seat = new THREE.Mesh(getSharedBoxGeo(0.36, 0.06, 0.36), mats.woodLight);
         seat.position.y = 0.18;
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.06), mats.wood);
+        const back = new THREE.Mesh(getSharedBoxGeo(0.36, 0.24, 0.06), mats.wood);
         back.position.set(0, 0.31, -0.15);
-        g.add(seat, back);
-        [[-0.14, -0.14], [0.14, -0.14], [-0.14, 0.14], [0.14, 0.14]].forEach(([lx, lz]) => {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.05), mats.wood);
-          leg.position.set(lx, 0.09, lz);
-          g.add(leg);
-        });
+        const base = new THREE.Mesh(getSharedBoxGeo(0.32, 0.16, 0.32), mats.wood);
+        base.position.y = 0.08;
+        g.add(seat, back, base);
         break;
       }
       case 'wood_table': {
-        const top = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.07, 0.38), mats.amberGold);
+        const top = new THREE.Mesh(getSharedBoxGeo(0.48, 0.07, 0.38), mats.amberGold);
         top.position.y = 0.24;
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.26), mats.wood);
+        const base = new THREE.Mesh(getSharedBoxGeo(0.36, 0.2, 0.26), mats.wood);
         base.position.y = 0.11;
         g.add(top, base);
         break;
       }
       case 'rest_thali': {
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.24, 0.04, 10), mats.white);
+        const plate = new THREE.Mesh(getSharedCylGeo(0.27, 0.24, 0.04, 8), mats.white);
         plate.position.y = 0.02;
-        const curry1 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.09, 8), mats.amberGold);
+        const curry1 = new THREE.Mesh(getSharedCylGeo(0.09, 0.08, 0.09, 6), mats.amberGold);
         curry1.position.set(-0.09, 0.08, -0.05);
-        const curry2 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.09, 8), mats.saleCoral);
+        const curry2 = new THREE.Mesh(getSharedCylGeo(0.09, 0.08, 0.09, 6), mats.saleCoral);
         curry2.position.set(0.09, 0.08, -0.05);
-        const rice = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), mats.warmCream);
-        rice.scale.set(1, 0.6, 1);
-        rice.position.set(0, 0.08, 0.1);
-        g.add(plate, curry1, curry2, rice);
+        g.add(plate, curry1, curry2);
         break;
       }
       case 'rest_drink': {
-        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.3, 10), mats.glass);
+        const cup = new THREE.Mesh(getSharedCylGeo(0.14, 0.11, 0.3, 8), mats.glass);
         cup.position.y = 0.15;
-        const juice = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.22, 10), mats.amberGold);
+        const juice = new THREE.Mesh(getSharedCylGeo(0.11, 0.09, 0.22, 8), mats.amberGold);
         juice.position.y = 0.13;
-        const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.2, 6), mats.saleCoral);
-        straw.position.set(0.03, 0.31, 0);
-        g.add(cup, juice, straw);
+        g.add(cup, juice);
         break;
       }
       case 'lodge_key': {
-        const towel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.32), mats.white);
+        const towel = new THREE.Mesh(getSharedBoxGeo(0.42, 0.16, 0.32), mats.white);
         towel.position.y = 0.08;
-        const keyTag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.14), mats.goldBright);
+        const keyTag = new THREE.Mesh(getSharedBoxGeo(0.22, 0.06, 0.14), mats.goldBright);
         keyTag.position.y = 0.19;
         g.add(towel, keyTag);
         break;
       }
       case 'med_pack': {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.32), mats.white);
+        const box = new THREE.Mesh(getSharedBoxGeo(0.38, 0.22, 0.32), mats.white);
         box.position.y = 0.11;
-        const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.06), mats.saleCoral);
+        const c1 = new THREE.Mesh(getSharedBoxGeo(0.18, 0.03, 0.06), mats.saleCoral);
         c1.position.y = 0.23;
-        const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.03, 0.18), mats.saleCoral);
+        const c2 = new THREE.Mesh(getSharedBoxGeo(0.06, 0.03, 0.18), mats.saleCoral);
         c2.position.y = 0.23;
         g.add(box, c1, c2);
         break;
       }
       case 'med_tonic': {
-        const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.28, 10), mats.coastalBlue);
+        const bottle = new THREE.Mesh(getSharedCylGeo(0.12, 0.12, 0.28, 8), mats.coastalBlue);
         bottle.position.y = 0.14;
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.07, 8), mats.white);
+        const cap = new THREE.Mesh(getSharedCylGeo(0.08, 0.08, 0.07, 6), mats.white);
         cap.position.y = 0.31;
         g.add(bottle, cap);
         break;
       }
       case 'med_kit': {
-        const kit = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.32), mats.pineTeal);
+        const kit = new THREE.Mesh(getSharedBoxGeo(0.42, 0.24, 0.32), mats.pineTeal);
         kit.position.y = 0.12;
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.07), mats.white);
+        const strip = new THREE.Mesh(getSharedBoxGeo(0.2, 0.04, 0.07), mats.white);
         strip.position.y = 0.25;
-        const strip2 = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.04, 0.2), mats.white);
-        strip2.position.y = 0.25;
-        g.add(kit, strip, strip2);
+        g.add(kit, strip);
         break;
       }
       case 'mall_grocery': {
-        const basket = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.32), mats.brewGreen);
+        const basket = new THREE.Mesh(getSharedBoxGeo(0.4, 0.2, 0.32), mats.brewGreen);
         basket.position.y = 0.1;
-        const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.13), mats.amberGold);
+        const f1 = new THREE.Mesh(getSharedBoxGeo(0.13, 0.12, 0.13), mats.amberGold);
         f1.position.set(-0.08, 0.23, 0);
-        const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.13), mats.saleCoral);
+        const f2 = new THREE.Mesh(getSharedBoxGeo(0.13, 0.12, 0.13), mats.saleCoral);
         f2.position.set(0.08, 0.23, 0);
         g.add(basket, f1, f2);
         break;
       }
       case 'mall_clothes': {
         const fashionMat = mats.get('fashionBox', 0xec4899);
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.22, 0.34), fashionMat);
+        const box = new THREE.Mesh(getSharedBoxGeo(0.4, 0.22, 0.34), fashionMat);
         box.position.y = 0.11;
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.1), mats.white);
+        const rib = new THREE.Mesh(getSharedBoxGeo(0.42, 0.06, 0.1), mats.white);
         rib.position.y = 0.21;
         g.add(box, rib);
         break;
       }
       case 'mall_tech': {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.34), mats.darkRoof);
+        const box = new THREE.Mesh(getSharedBoxGeo(0.42, 0.2, 0.34), mats.darkRoof);
         box.position.y = 0.1;
-        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.24), mats.coastalBlue);
+        const screen = new THREE.Mesh(getSharedBoxGeo(0.32, 0.03, 0.24), mats.coastalBlue);
         screen.position.y = 0.21;
         g.add(box, screen);
         break;
       }
       case 'mall_toys': {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.34), mats.goldBright);
+        const box = new THREE.Mesh(getSharedBoxGeo(0.38, 0.24, 0.34), mats.goldBright);
         box.position.y = 0.12;
-        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), mats.get('toyBlue', 0x3b82f6));
+        const cube = new THREE.Mesh(getSharedBoxGeo(0.14, 0.14, 0.14), mats.get('toyBlue', 0x3b82f6));
         cube.position.set(0, 0.27, 0);
         g.add(box, cube);
         break;
@@ -483,10 +479,10 @@ export class InteractiveBusinessEngine {
       archetype: isManager ? 'manager' : 'worker',
     });
     const tag = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.75, 0.44),
+      SHARED_BIZ_TAG_GEO,
       this.getBubbleMaterial(tagText, isManager ? '#F59E0B' : '#DC2626', isManager ? '#0F172A' : '#FFFFFF')
     );
-    tag.position.set(0, 2.75, 0);
+    tag.position.set(0, 2.7, 0);
     rig.root.add(tag);
     return rig;
   }
@@ -624,7 +620,7 @@ export class InteractiveBusinessEngine {
 
   private spawnCustomerFor(rt: BusinessRuntime) {
     const queue = this.getQueueFor(rt.spec.id);
-    if (queue.length >= 6) return;
+    if (queue.length >= 5) return;
 
     rt.spawnCounter++;
     const isVip = rt.spawnCounter % 7 === 0;
@@ -651,21 +647,21 @@ export class InteractiveBusinessEngine {
 
     const itemsNeeded = isVip ? 2 : Math.random() > 0.62 ? 2 : 1;
     const bubbleMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.65, 0.54),
+      SHARED_BIZ_BUBBLE_GEO,
       this.getBubbleMaterial(
         isVip ? `VIP ${itemsNeeded}x` : `${itemsNeeded}x Order`,
         isVip ? '#FEF08A' : '#FFFFFF',
         '#0F172A'
       )
     );
-    bubbleMesh.position.set(0, 2.78, 0);
+    bubbleMesh.position.set(0, 2.74, 0);
     rig.root.add(bubbleMesh);
 
     const qIdx = queue.length;
     const id = this.nextId++;
     const settleCost = isVip
-      ? 70 + Math.floor(Math.random() * 31) // $70 - $100
-      : 25 + Math.floor(Math.random() * 61); // $25 - $85
+      ? 70 + Math.floor(Math.random() * 31)
+      : 25 + Math.floor(Math.random() * 61);
 
     this.city.scene.add(rig.root);
     this.customers.push({
@@ -696,7 +692,7 @@ export class InteractiveBusinessEngine {
     const step = Math.min(dt, 0.05);
 
     this.staffSyncTimer += step;
-    if (this.staffSyncTimer >= 1.2) {
+    if (this.staffSyncTimer >= 1.5) {
       this.staffSyncTimer = 0;
       this.ensureStaffSpawned();
     }
@@ -705,7 +701,7 @@ export class InteractiveBusinessEngine {
       if (!this.city.entities.get(rt.spec.id)?.unlocked) continue;
       rt.spawnTimer -= step;
       if (rt.spawnTimer <= 0) {
-        rt.spawnTimer = 2.2 + Math.random() * 1.1;
+        rt.spawnTimer = 2.4 + Math.random() * 1.1;
         this.spawnCustomerFor(rt);
       }
     }
@@ -1077,5 +1073,13 @@ export class InteractiveBusinessEngine {
       rt.spawnTimer = 1.5;
       rt.spawnCounter = 0;
     });
+  }
+
+  public dispose() {
+    this.bubbleCache.forEach((mat) => {
+      if (mat.map) mat.map.dispose();
+      mat.dispose();
+    });
+    this.bubbleCache.clear();
   }
 }
