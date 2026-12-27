@@ -19,8 +19,6 @@ import {
 } from './Prefabs';
 import { buildNewBusinessPrefab } from './BusinessPrefabs';
 
-export type TimeOfDayLabel = 'Day' | 'Sunset' | 'Night' | 'Dawn';
-
 export interface SolidColliderBox {
   minX: number;
   maxX: number;
@@ -86,7 +84,6 @@ export class CityBuilder {
   private readonly nextGoalBeacon = new THREE.Group();
   private readonly cachedColliders: SolidColliderBox[] = [];
 
-  // City Perimeter Wall + War Gate Doors + Shadow City Fortress
   private readonly cityPerimeterWall = new THREE.Group();
   private readonly borderGateDoors = new THREE.Group();
   private readonly shadowCityGroup = new THREE.Group();
@@ -94,19 +91,10 @@ export class CityBuilder {
   private shadowBossSignMesh?: THREE.Mesh;
   private shadowGateBanner?: THREE.Mesh;
 
-  private hemiLight!: THREE.HemisphereLight;
-  private sunLight!: THREE.DirectionalLight;
   private landMesh!: THREE.Mesh;
   private oceanMesh!: THREE.Mesh;
-  private lampBulbMat!: THREE.MeshLambertMaterial;
-
-  private activeTheme: CityThemeId = 'brew-city';
-  private dayCyclePhase = 0.08;
-  private elapsed = 0;
   private readonly skyColor = new THREE.Color(CITY_PALETTE.skyClear);
-  private readonly cDay = new THREE.Color();
-  private readonly cSunset = new THREE.Color();
-  private readonly cNight = new THREE.Color();
+  private elapsed = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -123,97 +111,35 @@ export class CityBuilder {
     this.rebuildSolidColliders();
   }
 
+  // Permanent bright sunny daytime lighting (Zero Day/Night/Sunset overhead)
   private setupAtmosphere() {
     this.scene.background = this.skyColor;
-    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.0022);
+    this.scene.fog = new THREE.FogExp2(CITY_PALETTE.skyClear, 0.002);
 
-    this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0xfef3c7, 1.0);
-    this.scene.add(this.hemiLight);
+    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0xfef3c7, 1.05);
+    this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
-    this.sunLight.position.set(60, 95, 50);
-    this.scene.add(this.sunLight);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
+    sunLight.position.set(60, 95, 50);
+    this.scene.add(sunLight);
   }
 
   public setCityTheme(theme: CityThemeId) {
-    this.activeTheme = theme;
     const t = CITY_THEMES[theme];
+    this.skyColor.setHex(t.sky);
+    this.scene.background = this.skyColor;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.skyColor);
+    }
     if (this.landMesh) {
       (this.landMesh.material as THREE.MeshLambertMaterial).color.setHex(t.grass);
     }
     if (this.oceanMesh) {
       (this.oceanMesh.material as THREE.MeshLambertMaterial).color.setHex(t.ocean);
     }
-    this.updateDayNightLighting(0);
-  }
-
-  public cycleTimeOfDay(): TimeOfDayLabel {
-    if (this.dayCyclePhase < 0.42) this.dayCyclePhase = 0.48;
-    else if (this.dayCyclePhase < 0.62) this.dayCyclePhase = 0.72;
-    else if (this.dayCyclePhase < 0.88) this.dayCyclePhase = 0.92;
-    else this.dayCyclePhase = 0.1;
-    this.updateDayNightLighting(0);
-    return this.getTimeOfDay();
-  }
-
-  public getTimeOfDay(): TimeOfDayLabel {
-    if (this.dayCyclePhase < 0.44) return 'Day';
-    if (this.dayCyclePhase < 0.62) return 'Sunset';
-    if (this.dayCyclePhase < 0.88) return 'Night';
-    return 'Dawn';
-  }
-
-  private updateDayNightLighting(dt: number) {
-    this.dayCyclePhase = (this.dayCyclePhase + dt / 240) % 1;
-    const theme = CITY_THEMES[this.activeTheme];
-    this.cDay.setHex(theme.daySky);
-    this.cSunset.setHex(theme.sunsetSky);
-    this.cNight.setHex(theme.nightSky);
-
-    let sunIntensity = 1.15;
-    let hemiIntensity = 1.0;
-    let lampGlow = 0.3;
-
-    if (this.dayCyclePhase < 0.42) {
-      this.skyColor.copy(this.cDay);
-    } else if (this.dayCyclePhase < 0.56) {
-      const k = (this.dayCyclePhase - 0.42) / 0.14;
-      this.skyColor.copy(this.cDay).lerp(this.cSunset, k);
-      sunIntensity = THREE.MathUtils.lerp(1.15, 0.85, k);
-      hemiIntensity = THREE.MathUtils.lerp(1.0, 0.75, k);
-      lampGlow = THREE.MathUtils.lerp(0.3, 0.95, k);
-    } else if (this.dayCyclePhase < 0.68) {
-      const k = (this.dayCyclePhase - 0.56) / 0.12;
-      this.skyColor.copy(this.cSunset).lerp(this.cNight, k);
-      sunIntensity = THREE.MathUtils.lerp(0.85, 0.35, k);
-      hemiIntensity = THREE.MathUtils.lerp(0.75, 0.48, k);
-      lampGlow = THREE.MathUtils.lerp(0.95, 1.5, k);
-    } else if (this.dayCyclePhase < 0.88) {
-      this.skyColor.copy(this.cNight);
-      sunIntensity = 0.35;
-      hemiIntensity = 0.48;
-      lampGlow = 1.5;
-    } else {
-      const k = (this.dayCyclePhase - 0.88) / 0.12;
-      this.skyColor.copy(this.cNight).lerp(this.cDay, k);
-      sunIntensity = THREE.MathUtils.lerp(0.35, 1.15, k);
-      hemiIntensity = THREE.MathUtils.lerp(0.48, 1.0, k);
-      lampGlow = THREE.MathUtils.lerp(1.5, 0.3, k);
-    }
-
-    this.scene.background = this.skyColor;
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(this.skyColor);
-    }
-    this.sunLight.intensity = sunIntensity;
-    this.hemiLight.intensity = hemiIntensity;
-    if (this.lampBulbMat) {
-      this.lampBulbMat.emissiveIntensity = lampGlow;
-    }
   }
 
   private buildTerrainAndOcean() {
-    // Extended land covering G Tie City (-115..+98) + Shadow Rival City (+100..+170)
     this.landMesh = new THREE.Mesh(
       new THREE.BoxGeometry(330, 1, 315),
       new THREE.MeshLambertMaterial({ color: CITY_PALETTE.parkGrass })
@@ -238,12 +164,10 @@ export class CityBuilder {
     harborBay.position.set(-58, 0.16, -172);
     this.scene.add(harborBay);
 
-    // Starting G Tie Tea Cart Pad
     const z1Pad = new THREE.Mesh(new THREE.BoxGeometry(26, 0.2, 14), this.mats.sidewalk);
     z1Pad.position.set(0, 0.04, 3);
     this.scene.add(z1Pad);
 
-    // Front Southside Plazas (Central + Timber West + Lodge East + Outer Hospital/Mall)
     const southPlaza = new THREE.Mesh(new THREE.BoxGeometry(84, 0.2, 30), this.mats.sidewalk);
     southPlaza.position.set(0, 0.03, 35);
     this.scene.add(southPlaza);
@@ -260,12 +184,10 @@ export class CityBuilder {
     outerSouthPad.position.set(0, 0.03, 73);
     this.scene.add(outerSouthPad);
 
-    // Police & Army East Pads
     const eastDefPad = new THREE.Mesh(new THREE.BoxGeometry(24, 0.2, 40), this.mats.sidewalk);
     eastDefPad.position.set(76, 0.03, -10);
     this.scene.add(eastDefPad);
 
-    // Downtown Grand Avenue Sidewalks & Median
     [-11, 11].forEach((sx) => {
       const walk = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 85), this.mats.sidewalk);
       walk.position.set(sx, 0.04, -82.5);
@@ -277,12 +199,9 @@ export class CityBuilder {
     this.scene.add(median);
   }
 
-  // ==================== SHADOW RIVAL CITY (EAST BORDER: x = 100..162) ====================
-
   private buildShadowCityFortress() {
     const mats = this.mats;
 
-    // Dark Volcanic Turf for Shadow City
     const rivalGround = new THREE.Mesh(
       new THREE.BoxGeometry(64, 0.24, 92),
       mats.get('shadowGround', 0x27272a)
@@ -290,7 +209,6 @@ export class CityBuilder {
     rivalGround.position.set(132, 0.04, 15);
     this.shadowCityGroup.add(rivalGround);
 
-    // Rival Entry Gate Archway at x = 102, z = 15 (Thieves emerge from here!)
     [-6.5, 6.5].forEach((tz) => {
       const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.5, 2.6), mats.rivalWall);
       pillar.position.set(102, 3.85, 15 + tz);
@@ -307,7 +225,6 @@ export class CityBuilder {
     this.shadowGateBanner.rotation.y = -Math.PI / 2;
     this.shadowCityGroup.add(this.shadowGateBanner);
 
-    // Rival City Outer Perimeter Walls
     const northW = new THREE.Mesh(new THREE.BoxGeometry(62, 5.2, 1.4), mats.rivalWall);
     northW.position.set(132, 2.7, -30);
     const southW = new THREE.Mesh(new THREE.BoxGeometry(62, 5.2, 1.4), mats.rivalWall);
@@ -316,7 +233,6 @@ export class CityBuilder {
     eastW.position.set(162, 2.7, 15);
     this.shadowCityGroup.add(northW, southW, eastW);
 
-    // 4 Rival Watchtowers
     [
       [114, -18],
       [114, 48],
@@ -330,7 +246,6 @@ export class CityBuilder {
       this.shadowCityGroup.add(tower, crown);
     });
 
-    // Rival Boss Citadel (Main Villain Fortress at x = 148, z = 15)
     const citadelBase = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 24), mats.rivalWall);
     citadelBase.position.set(148, 6.1, 15);
     const citadelTrim = new THREE.Mesh(new THREE.BoxGeometry(16.8, 1.1, 24.8), mats.rivalTrim);
@@ -344,7 +259,6 @@ export class CityBuilder {
     this.shadowBossSignMesh.rotation.y = -Math.PI / 2;
     this.shadowCityGroup.add(this.shadowBossSignMesh);
 
-    // Victory G Tie Empire Sign (hidden until Final War is won!)
     const vicSign = mats.createSignMesh('G TIE EMPIRE', 15.5, 3.2, '#0F766E', '#FEF08A', 'GAMERKIE • $5B WON!');
     vicSign.position.set(139.5, 9.8, 15);
     vicSign.rotation.y = -Math.PI / 2;
@@ -358,12 +272,9 @@ export class CityBuilder {
     this.scene.add(this.shadowCityGroup);
   }
 
-  // ==================== G TIE CITY PERIMETER WALL + HEAVY WAR GATE ====================
-
   private buildCityPerimeterWall() {
     const mats = this.mats;
 
-    // East Fortification Wall at x = 96 (Split north & south of Brew Street gate z = 15)
     const eastNorth = new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.2, 134), mats.wallCool);
     eastNorth.position.set(96, 2.7, -60);
     const eastNorthTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 134), mats.pineTeal);
@@ -374,13 +285,11 @@ export class CityBuilder {
     const eastSouthTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 82), mats.pineTeal);
     eastSouthTop.position.set(96, 5.5, 64);
 
-    // South Fortification Wall at z = 104
     const southWall = new THREE.Mesh(new THREE.BoxGeometry(194, 4.8, 1.8), mats.wallCool);
     southWall.position.set(0, 2.5, 104);
     const southTop = new THREE.Mesh(new THREE.BoxGeometry(194, 0.55, 2.1), mats.pineTeal);
     southTop.position.set(0, 5.1, 104);
 
-    // West Fortification Wall at x = -96
     const westWall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.8, 232), mats.wallCool);
     westWall.position.set(-96, 2.5, -12);
     const westTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 232), mats.pineTeal);
@@ -397,7 +306,6 @@ export class CityBuilder {
       westTop
     );
 
-    // Heavy Sliding Steel War Gate Doors at x = 96, z = 15
     const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 5.5), mats.darkRoof);
     doorL.position.set(96, 3.2, 12.2);
     const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 5.5), mats.darkRoof);
@@ -437,9 +345,10 @@ export class CityBuilder {
     return new THREE.Vector3(132, 0, 15);
   }
 
+  // Ultra-Smooth InstancedMesh Road Markings (3 draw calls instead of 300+!)
   private buildRoadNetwork() {
-    const dashGeoX = new THREE.BoxGeometry(2.6, 0.04, 0.28);
-    const dashGeoZ = new THREE.BoxGeometry(0.28, 0.04, 2.6);
+    const dashXCoords: Array<[number, number]> = [];
+    const dashZCoords: Array<[number, number]> = [];
 
     CITY_ROADS.forEach((r) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.08, r.depth), this.mats.asphalt);
@@ -448,60 +357,81 @@ export class CityBuilder {
 
       if (r.dashesAxis === 'x') {
         for (let dx = -r.width / 2 + 4; dx < r.width / 2 - 4; dx += 6) {
-          const dash = new THREE.Mesh(dashGeoX, this.mats.warmCream);
-          dash.position.set(r.x + dx, 0.09, r.z);
-          this.scene.add(dash);
+          dashXCoords.push([r.x + dx, r.z]);
         }
       } else if (r.dashesAxis === 'z') {
         for (let dz = -r.depth / 2 + 4; dz < r.depth / 2 - 4; dz += 6) {
-          const dash = new THREE.Mesh(dashGeoZ, this.mats.warmCream);
-          dash.position.set(r.x, 0.09, r.z + dz);
-          this.scene.add(dash);
+          dashZCoords.push([r.x, r.z + dz]);
         }
       }
     });
 
-    const stripeGeo = new THREE.BoxGeometry(0.65, 0.05, 3.2);
-    [
-      [-66, 15],
-      [-24, 15],
-      [0, 15],
-      [24, 15],
-      [66, 15],
-      [-66, 54],
-      [-26, 54],
-      [0, 54],
-      [26, 54],
-      [66, 54],
-      [-26, 91],
-      [26, 91],
-      [-5.5, -36],
-      [5.5, -36],
-      [0, -130],
-    ].forEach(([cx, cz]) => {
+    const dummy = new THREE.Object3D();
+
+    if (dashXCoords.length > 0) {
+      const instX = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(2.6, 0.04, 0.28),
+        this.mats.warmCream,
+        dashXCoords.length
+      );
+      dashXCoords.forEach(([x, z], i) => {
+        dummy.position.set(x, 0.09, z);
+        dummy.updateMatrix();
+        instX.setMatrixAt(i, dummy.matrix);
+      });
+      this.scene.add(instX);
+    }
+
+    if (dashZCoords.length > 0) {
+      const instZ = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.28, 0.04, 2.6),
+        this.mats.warmCream,
+        dashZCoords.length
+      );
+      dashZCoords.forEach(([x, z], i) => {
+        dummy.position.set(x, 0.09, z);
+        dummy.updateMatrix();
+        instZ.setMatrixAt(i, dummy.matrix);
+      });
+      this.scene.add(instZ);
+    }
+
+    const crosswalks: Array<[number, number]> = [
+      [-66, 15], [-24, 15], [0, 15], [24, 15], [66, 15],
+      [-66, 54], [-26, 54], [0, 54], [26, 54], [66, 54],
+      [-26, 91], [26, 91], [-5.5, -36], [5.5, -36], [0, -130],
+    ];
+    const instCross = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.65, 0.05, 3.2),
+      this.mats.white,
+      crosswalks.length * 5
+    );
+    let idx = 0;
+    crosswalks.forEach(([cx, cz]) => {
       for (let i = -2; i <= 2; i++) {
-        const s = new THREE.Mesh(stripeGeo, this.mats.white);
-        s.position.set(cx + i * 1.2, 0.09, cz);
-        this.scene.add(s);
+        dummy.position.set(cx + i * 1.2, 0.09, cz);
+        dummy.updateMatrix();
+        instCross.setMatrixAt(idx++, dummy.matrix);
       }
     });
+    this.scene.add(instCross);
   }
 
   private buildInstancedProps() {
     const treePositions: [number, number][] = [];
-    for (let z = -120; z <= -46; z += 11) treePositions.push([0, z]);
-    for (let x = -90; x <= 90; x += 15) {
+    for (let z = -120; z <= -46; z += 12) treePositions.push([0, z]);
+    for (let x = -90; x <= 90; x += 16) {
       treePositions.push([x, 100]);
       treePositions.push([x, -30.5]);
     }
-    for (let z = -124; z <= 94; z += 15) {
+    for (let z = -124; z <= 94; z += 16) {
       treePositions.push([-92, z]);
     }
 
     const count = treePositions.length;
-    const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.36, 1.6, 6), this.mats.wood, count);
-    const crown1 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 2.8, 7), this.mats.brewGreen, count);
-    const crown2 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.1, 2.2, 7), this.mats.grassDeep, count);
+    const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.36, 1.6, 5), this.mats.wood, count);
+    const crown1 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 2.8, 6), this.mats.brewGreen, count);
+    const crown2 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.1, 2.2, 6), this.mats.grassDeep, count);
 
     const dummy = new THREE.Object3D();
     treePositions.forEach(([tx, tz], i) => {
@@ -522,32 +452,26 @@ export class CityBuilder {
     this.scene.add(trunkMesh, crown1, crown2);
 
     const lampPositions: [number, number][] = [];
-    for (let x = -78; x <= 84; x += 18) {
+    for (let x = -78; x <= 84; x += 20) {
       lampPositions.push([x, 9.4]);
       lampPositions.push([x, 20.6]);
       lampPositions.push([x, 49.4]);
       lampPositions.push([x, 86.5]);
       lampPositions.push([x, -124.5]);
     }
-    for (let z = -118; z <= -46; z += 18) {
+    for (let z = -118; z <= -46; z += 20) {
       lampPositions.push([-10.2, z]);
       lampPositions.push([10.2, z]);
     }
 
-    this.lampBulbMat = new THREE.MeshLambertMaterial({
-      color: CITY_PALETTE.goldBright,
-      emissive: new THREE.Color(0xfbbf24),
-      emissiveIntensity: 0.35,
-    });
-
     const poleMesh = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.1, 0.14, 4.4, 6),
+      new THREE.CylinderGeometry(0.1, 0.14, 4.4, 5),
       this.mats.darkRoof,
       lampPositions.length
     );
     const bulbMesh = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.36, 8, 8),
-      this.lampBulbMat,
+      new THREE.SphereGeometry(0.32, 6, 6),
+      this.mats.goldBright,
       lampPositions.length
     );
 
@@ -574,7 +498,6 @@ export class CityBuilder {
       chassis.position.y = 0.6;
       const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.65, 2.1), this.mats.glass);
       cabin.position.set(0, 1.25, -0.2);
-      // G Tie • Gamerkie roof taxi/city topper
       const topper = this.mats.createSignMesh('G TIE • GAMERKIE', 1.5, 0.42, '#0F766E', '#FEF08A');
       topper.position.set(0, 1.78, -0.2);
       g.add(chassis, cabin, topper);
@@ -605,22 +528,18 @@ export class CityBuilder {
     });
   }
 
-  // STRICT SOLID COLLIDERS: Tables, Counters, Walls (leaving Doorways open!) & City Border Wall
   public rebuildSolidColliders() {
     this.cachedColliders.length = 0;
 
-    // Zone 1 Core Stations
     this.cachedColliders.push(
-      { minX: -5.9, maxX: -2.1, minZ: 0.8, maxZ: 3.2 }, // Tea Cart
-      { minX: -2.2, maxX: 2.2, minZ: 5.3, maxZ: 6.7 },  // Front Counter
-      { minX: -7.6, maxX: -6.4, minZ: 1.4, maxZ: 2.6 }  // Trash Bin
+      { minX: -5.9, maxX: -2.1, minZ: 0.8, maxZ: 3.2 },
+      { minX: -2.2, maxX: 2.2, minZ: 5.3, maxZ: 6.7 },
+      { minX: -7.6, maxX: -6.4, minZ: 1.4, maxZ: 2.6 }
     );
 
-    // East Border Barrier: blocks player from walking into Shadow City unless War Gate is open!
     if (!this.isBorderGateOpen) {
       this.cachedColliders.push({ minX: 95.0, maxX: 97.5, minZ: -175, maxZ: 108 });
     } else {
-      // Gate open at z = 10..20, walls north & south stay solid
       this.cachedColliders.push(
         { minX: 95.0, maxX: 97.5, minZ: -175, maxZ: 9.8 },
         { minX: 95.0, maxX: 97.5, minZ: 20.2, maxZ: 108 }
@@ -628,13 +547,11 @@ export class CityBuilder {
     }
 
     const addRoomWallsWithDoor = (px: number, pz: number, w: number, d: number, doorGap: number) => {
-      // Back wall (-d/2), Left wall (-w/2), Right wall (+w/2)
       this.cachedColliders.push(
         { minX: px - w / 2, maxX: px + w / 2, minZ: pz - d / 2 - 0.3, maxZ: pz - d / 2 + 0.55 },
         { minX: px - w / 2 - 0.25, maxX: px - w / 2 + 0.55, minZ: pz - d / 2, maxZ: pz + d / 2 },
         { minX: px + w / 2 - 0.55, maxX: px + w / 2 + 0.25, minZ: pz - d / 2, maxZ: pz + d / 2 }
       );
-      // Front wall left & right of doorway
       const halfDoor = doorGap / 2;
       this.cachedColliders.push(
         { minX: px - w / 2, maxX: px - halfDoor, minZ: pz + d / 2 - 0.45, maxZ: pz + d / 2 + 0.25 },
@@ -648,12 +565,9 @@ export class CityBuilder {
       const [w, , d] = ent.config.size;
       const p = ent.config.prefab;
 
-      // Solid Standing Tables (player walks around sides!)
       if (p === 'standing_table') {
         this.cachedColliders.push({ minX: px - 0.9, maxX: px + 0.9, minZ: pz - 0.9, maxZ: pz + 0.9 });
-      }
-      // Solid Indoor Dining Tables (3 tables per wing)
-      else if (p === 'dining_set') {
+      } else if (p === 'dining_set') {
         [-3.6, 0, 3.6].forEach((tx) => {
           this.cachedColliders.push({
             minX: px + tx - 1.05,
@@ -662,9 +576,7 @@ export class CityBuilder {
             maxZ: pz + 1.05,
           });
         });
-      }
-      // Room shells with framed center Doorway
-      else if (
+      } else if (
         p === 'cafe_shell' ||
         p === 'hq_office' ||
         p === 'factory_shell' ||
@@ -674,13 +586,10 @@ export class CityBuilder {
       ) {
         const doorGap = Math.min(6.4, Math.max(3.6, w * 0.26));
         addRoomWallsWithDoor(px, pz, w, d, doorGap);
-
         if (p === 'cafe_shell') {
-          this.cachedColliders.push({ minX: -9.2, maxX: -1.8, minZ: -10.8, maxZ: -9.2 }); // Cafe Counter
+          this.cachedColliders.push({ minX: -9.2, maxX: -1.8, minZ: -10.8, maxZ: -9.2 });
         }
-      }
-      // 4 New Interactive Businesses: Walls with Doorway + Solid Display Counters + Display Tables
-      else if (isNewBusinessPrefab(p)) {
+      } else if (isNewBusinessPrefab(p)) {
         addRoomWallsWithDoor(px, pz, w, d, 6.8);
         if (p === 'timber_furniture') {
           this.cachedColliders.push(
@@ -716,6 +625,7 @@ export class CityBuilder {
     return this.cachedColliders;
   }
 
+  // Low-VRAM 256x112 crisp Buy Banner Canvas
   private drawPadCanvas(canvas: HTMLCanvasElement, label: string, paid: number, cost: number) {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
@@ -727,71 +637,76 @@ export class CityBuilder {
     ctx.fillRect(0, 0, w, h);
 
     ctx.strokeStyle = paid > 0 ? '#22C55E' : '#FEF08A';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.lineWidth = 5;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 36px system-ui, -apple-system, sans-serif';
+    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label.toUpperCase().slice(0, 22), w / 2, 50);
+    ctx.fillText(label.toUpperCase().slice(0, 22), w / 2, 25);
 
     if (paid > 0) {
       ctx.fillStyle = '#4ADE80';
-      ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
-      ctx.fillText(`PAID ${fmtShortMoney(paid)} / ${fmtShortMoney(cost)}`, w / 2, 106);
+      ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`PAID ${fmtShortMoney(paid)} / ${fmtShortMoney(cost)}`, w / 2, 53);
 
       ctx.fillStyle = '#FEF08A';
-      ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
-      ctx.fillText(`LEFT: ${fmtShortMoney(remaining)}`, w / 2, 152);
+      ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`LEFT: ${fmtShortMoney(remaining)}`, w / 2, 76);
     } else {
       ctx.fillStyle = '#FEF08A';
-      ctx.font = 'bold 44px system-ui, -apple-system, sans-serif';
-      ctx.fillText(`BUY ${fmtShortMoney(cost)}`, w / 2, 122);
+      ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`BUY ${fmtShortMoney(cost)}`, w / 2, 62);
     }
 
-    const barX = 36;
-    const barY = h - 38;
-    const barW = w - 72;
-    const barH = 20;
+    const barX = 18;
+    const barY = h - 19;
+    const barW = w - 36;
+    const barH = 10;
     ctx.fillStyle = '#334155';
     ctx.fillRect(barX, barY, barW, barH);
     if (pct > 0) {
       ctx.fillStyle = '#22C55E';
-      ctx.fillRect(barX, barY, Math.max(10, barW * pct), barH);
+      ctx.fillRect(barX, barY, Math.max(6, barW * pct), barH);
     }
   }
 
+  // 30% SMALLER Buy Pad & Buy Banner (Clean unobstructed view!)
   private createDynamicUnlockPad(cfg: CityEntityConfig): THREE.Group {
     const group = new THREE.Group();
 
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(2.9, 0.12, 2.9),
+      new THREE.BoxGeometry(2.05, 0.1, 2.05),
       this.mats.get('padRing', CITY_PALETTE.cashGreen, { transparent: true, opacity: 0.85, emissive: 0x16a34a })
     );
     base.position.y = 0.2;
     group.add(base);
 
-    const inner = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 2.3), this.mats.warmCream);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.12, 1.62), this.mats.warmCream);
     inner.position.y = 0.2;
     group.add(inner);
 
-    const fillBar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.17, 2.2), this.mats.cashGreen);
+    const fillBar = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.15, 1.54), this.mats.cashGreen);
     fillBar.position.set(0, 0.21, 0);
     fillBar.scale.set(0.001, 1, 1);
     fillBar.visible = false;
     group.add(fillBar);
 
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 224;
+    canvas.width = 256;
+    canvas.height = 112;
     this.drawPadCanvas(canvas, cfg.label, 0, cfg.cost);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+
     const signMat = new THREE.MeshBasicMaterial({ map: texture });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), signMat);
-    sign.position.set(0, 1.85, 0);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.73, 1.19), signMat);
+    sign.position.set(0, 1.38, 0);
     sign.rotation.x = -0.35;
     group.add(sign);
 
@@ -821,22 +736,23 @@ export class CityBuilder {
     if (pct > 0.005) {
       vis.fillBar.visible = true;
       vis.fillBar.scale.set(pct, 1, 1);
-      vis.fillBar.position.x = -1.1 * (1 - pct);
+      vis.fillBar.position.x = -0.77 * (1 - pct);
     } else {
       vis.fillBar.visible = false;
     }
   }
 
+  // 30% SMALLER Floating ⬇️ Golden Arrow Beacon
   private buildNextGoalBeacon() {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.4, 8), this.mats.goldBright);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.98, 7), this.mats.goldBright);
     cone.rotation.x = Math.PI;
-    cone.position.y = 4.2;
+    cone.position.y = 2.95;
 
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.1, 8), this.mats.goldBright);
-    stem.position.y = 5.2;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.77, 7), this.mats.goldBright);
+    stem.position.y = 3.65;
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.7, 2.15, 24),
+      new THREE.RingGeometry(1.18, 1.5, 18),
       this.mats.get('beaconRing', CITY_PALETTE.amberGold, { transparent: true, opacity: 0.9 })
     );
     ring.rotation.x = -Math.PI / 2;
@@ -898,7 +814,7 @@ export class CityBuilder {
       let padGroup: THREE.Group | undefined;
       if (!startUnlocked && cfg.cost > 0) {
         padGroup = this.createDynamicUnlockPad(cfg);
-        const [ox, oz] = cfg.padOffset ?? [0, cfg.size[2] / 2 + 2.2];
+        const [ox, oz] = cfg.padOffset ?? [0, cfg.size[2] / 2 + 2.0];
         padGroup.position.set(ox, 0, oz);
         padGroup.userData = { entityId: cfg.id };
         padGroup.traverse((child) => {
@@ -1001,8 +917,8 @@ export class CityBuilder {
 
   private spawnConfetti(origin: THREE.Vector3) {
     const colors = [CITY_PALETTE.brewGreen, CITY_PALETTE.amberGold, CITY_PALETTE.cashGreen, 0xffffff];
-    const geo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
-    for (let i = 0; i < 18; i++) {
+    const geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+    for (let i = 0; i < 14; i++) {
       const mat = this.mats.get(`conf_${i % 4}`, colors[i % 4]);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(origin);
@@ -1010,7 +926,7 @@ export class CityBuilder {
       this.confetti.push({
         mesh,
         vel: new THREE.Vector3((Math.random() - 0.5) * 14, 7 + Math.random() * 8, (Math.random() - 0.5) * 14),
-        life: 1.2,
+        life: 1.1,
       });
     }
   }
@@ -1018,7 +934,6 @@ export class CityBuilder {
   public update(dt: number) {
     const clampedDt = Math.min(dt, 0.05);
     this.elapsed += clampedDt;
-    this.updateDayNightLighting(clampedDt);
 
     this.entities.forEach((ent) => {
       if (ent.unlocked && ent.popProgress < 1) {
@@ -1029,7 +944,6 @@ export class CityBuilder {
       }
     });
 
-    // Gentle spin on visible 3D padlocks on unpurchased plots
     this.animRefs.padlocks.forEach((lock) => {
       if (lock.parent?.visible) {
         lock.rotation.y += clampedDt * 1.1;
@@ -1037,9 +951,9 @@ export class CityBuilder {
     });
 
     if (this.nextGoalBeacon.visible) {
-      const bob = Math.sin(this.elapsed * 4.2) * 0.45;
-      this.nextGoalBeacon.children[0].position.y = 4.1 + bob;
-      this.nextGoalBeacon.children[1].position.y = 5.1 + bob;
+      const bob = Math.sin(this.elapsed * 4.2) * 0.32;
+      this.nextGoalBeacon.children[0].position.y = 2.95 + bob;
+      this.nextGoalBeacon.children[1].position.y = 3.65 + bob;
       this.nextGoalBeacon.children[0].rotation.y += clampedDt * 2.2;
       const ringPulse = 1 + Math.sin(this.elapsed * 4.5) * 0.1;
       this.nextGoalBeacon.children[2].scale.set(ringPulse, ringPulse, 1);
