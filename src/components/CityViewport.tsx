@@ -93,6 +93,9 @@ export default function CityViewport() {
   const barracksAutoOpenedRef = useRef(false);
   const serverBootPopupShownRef = useRef(false);
   const serverReadyPopupShownRef = useRef(false);
+  const lastCallsHashRef = useRef('');
+  const lastDefHashRef = useRef('');
+  const lastReadyMissionHashRef = useRef('');
   const upgradesRef = useRef<UpgradeLevels>({ ...DEFAULT_UPGRADES });
   const expansionRef = useRef<ExpansionDataV1>(createDefaultExpansion());
   const unlockedIdsRef = useRef<Set<string>>(new Set());
@@ -113,6 +116,7 @@ export default function CityViewport() {
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(0.95);
 
+  const [webglError, setWebglError] = useState<string | null>(null);
   const [mode, setMode] = useState<CameraMode>('play');
   const [cameraAngle, setCameraAngle] = useState<CameraAngleId>('iso');
   const [activeZone, setActiveZone] = useState<ZoneId>(1);
@@ -381,7 +385,7 @@ export default function CityViewport() {
 
   // First-time "BUY SERVER" Popup
   useEffect(() => {
-    if (staff.servers > 0 || offlineVault) return;
+    if (staff.servers > 0 || offlineVault || webglError) return;
 
     if (!serverBootPopupShownRef.current) {
       const t = window.setTimeout(() => {
@@ -389,7 +393,7 @@ export default function CityViewport() {
           serverBootPopupShownRef.current = true;
           setBuyServerPopupOpen(true);
         }
-      }, 650);
+      }, 700);
       return () => window.clearTimeout(t);
     }
 
@@ -401,7 +405,7 @@ export default function CityViewport() {
       serverReadyPopupShownRef.current = true;
       setBuyServerPopupOpen(true);
     }
-  }, [staff.servers, staff.serverCost, hud.cash, offlineVault, anyModalOpen]);
+  }, [staff.servers, staff.serverCost, hud.cash, offlineVault, anyModalOpen, webglError]);
 
   useEffect(() => {
     setMuted(audio.initMuteFromStorage());
@@ -422,24 +426,34 @@ export default function CityViewport() {
     const container = mountRef.current;
     if (!container) return;
 
-    // Permanent White-Screen Fix: Safe non-zero viewport sizing + Mobile-optimized WebGL
     const getSafeSize = () => ({
       w: Math.max(1, container.clientWidth || window.innerWidth || 360),
       h: Math.max(1, container.clientHeight || window.innerHeight || 640),
     });
 
     const initial = getSafeSize();
-    const isMobile = initial.w < 900;
+    const isMobile = initial.w < 900 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        alpha: false,
+        stencil: false,
+        depth: true,
+        precision: isMobile ? 'mediump' : 'highp',
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('WebGL graphics could not start. Tap Reload Game to try again.');
+      return;
+    }
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, initial.w / initial.h, 0.5, 580);
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
-      alpha: false,
-      stencil: false,
-      powerPreference: 'high-performance',
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+    const camera = new THREE.PerspectiveCamera(45, initial.w / initial.h, 0.5, 560);
+
+    // Locked mobile pixelRatio = 1 for silky-smooth 60 FPS & zero GPU memory crash
+    renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(initial.w, initial.h, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -476,13 +490,7 @@ export default function CityViewport() {
       onHudChange: (snapshot) => setHud(snapshot),
       onBanner: (text) => setBanner(text),
       onCashEarned: (amt) => {
-        expansionRef.current = {
-          ...expansionRef.current,
-          missionStats: {
-            ...expansionRef.current.missionStats,
-            cashEarned: expansionRef.current.missionStats.cashEarned + amt,
-          },
-        };
+        expansionRef.current.missionStats.cashEarned += amt;
       },
       onEntityUnlocked: (entityId) => {
         syncStats();
@@ -515,22 +523,10 @@ export default function CityViewport() {
         if (text.startsWith('VIP')) audio.playVipArrival();
       },
       onCupServed: () => {
-        expansionRef.current = {
-          ...expansionRef.current,
-          missionStats: {
-            ...expansionRef.current.missionStats,
-            cupsServed: expansionRef.current.missionStats.cupsServed + 1,
-          },
-        };
+        expansionRef.current.missionStats.cupsServed += 1;
       },
       onTableCleaned: () => {
-        expansionRef.current = {
-          ...expansionRef.current,
-          missionStats: {
-            ...expansionRef.current.missionStats,
-            tablesCleaned: expansionRef.current.missionStats.tablesCleaned + 1,
-          },
-        };
+        expansionRef.current.missionStats.tablesCleaned += 1;
       },
       onAngryTimeout: handleAngryTimeout,
     });
@@ -543,13 +539,7 @@ export default function CityViewport() {
         player.spawnCashBill(pos, boosted);
       },
       onOrderServed: () => {
-        expansionRef.current = {
-          ...expansionRef.current,
-          missionStats: {
-            ...expansionRef.current.missionStats,
-            cupsServed: expansionRef.current.missionStats.cupsServed + 1,
-          },
-        };
+        expansionRef.current.missionStats.cupsServed += 1;
       },
       onBanner: (text) => setBanner(text),
       onAngryTimeout: handleAngryTimeout,
@@ -581,13 +571,7 @@ export default function CityViewport() {
       },
       onBanner: (text) => setBanner(text),
       onThiefCaught: () => {
-        expansionRef.current = {
-          ...expansionRef.current,
-          missionStats: {
-            ...expansionRef.current.missionStats,
-            thievesCaught: expansionRef.current.missionStats.thievesCaught + 1,
-          },
-        };
+        expansionRef.current.missionStats.thievesCaught += 1;
       },
       onCombatSpark: (pos, label) => {
         if (label) {
@@ -610,7 +594,6 @@ export default function CityViewport() {
     });
     defenseRef.current = defense;
 
-    // Restore Expansion + Core Save on Boot
     const loadedExp = loadExpansion();
     expansionRef.current = loadedExp;
     setExpansion(loadedExp);
@@ -671,16 +654,39 @@ export default function CityViewport() {
     syncDefenseEngine(loadedExp);
     syncStats();
 
+    // Zero-Stutter Change-Detected Polling (Only updates React state when values actually change!)
     const hudPollTimer = window.setInterval(() => {
+      if (document.hidden) return;
+
       const calls = [...ai.getAngryCalls(), ...biz.getAngryCalls()];
-      setAngryCalls(calls);
-      setDefenseSnap(defense.getSnapshot());
-    }, 380);
+      const callHash = calls.map((c) => `${c.id}_${c.secondsLeft}`).join('|');
+      if (callHash !== lastCallsHashRef.current) {
+        lastCallsHashRef.current = callHash;
+        setAngryCalls(calls);
+      }
+
+      const dSnap = defense.getSnapshot();
+      const defHash = `${dSnap.thiefActive}_${dSnap.nextRaidSeconds}_${dSnap.cityWallProtected}_${dSnap.warPhase}_${dSnap.bossHp}_${dSnap.enemyGuardsLeft}_${dSnap.armyCount}`;
+      if (defHash !== lastDefHashRef.current) {
+        lastDefHashRef.current = defHash;
+        setDefenseSnap(dSnap);
+      }
+
+      const expCur = expansionRef.current;
+      const readyKey = DAILY_MISSIONS.filter(
+        (m) => !expCur.claimedMissions.includes(m.id) && (expCur.missionStats[m.statKey] ?? 0) >= m.target
+      )
+        .map((m) => m.id)
+        .join(',');
+      if (readyKey !== lastReadyMissionHashRef.current) {
+        lastReadyMissionHashRef.current = readyKey;
+        setExpansion({ ...expCur, missionStats: { ...expCur.missionStats } });
+      }
+    }, 500);
 
     const saveTimer = window.setInterval(() => {
-      setExpansion({ ...expansionRef.current });
-      persistGame();
-    }, 3000);
+      if (!document.hidden) persistGame();
+    }, 5000);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') persistGame();
     };
@@ -786,7 +792,10 @@ export default function CityViewport() {
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
-      if (contextLost) return;
+      if (contextLost || document.hidden) {
+        lastTime = now;
+        return;
+      }
 
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
@@ -904,6 +913,8 @@ export default function CityViewport() {
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
+      ai.dispose();
+      biz.dispose();
       effects.dispose();
       city.dispose();
       renderer.dispose();
@@ -1280,6 +1291,25 @@ export default function CityViewport() {
     }
   };
 
+  if (webglError) {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center bg-slate-900 p-5 text-center text-white">
+        <div className="w-full max-w-sm rounded-3xl border-2 border-teal-400 bg-slate-800 p-6 shadow-2xl">
+          <div className="mx-auto mb-2 inline-block rounded-full bg-teal-500 px-3 py-1 text-[11px] font-black text-slate-950">
+            G TIE 3D • GAMERKIE
+          </div>
+          <p className="mt-2 text-xs text-slate-200">{webglError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="mt-4 w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400"
+          >
+            Reload Game
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const fameMult = getFameMultiplier(expansion.prestigeLevel);
   const effectiveMult = hud.cashMultiplier * fameMult * (rush.active ? 2 : 1);
   const managed = computeManagedCityIncomePerSec(unlockedSet, expansion.areaStaff);
@@ -1359,7 +1389,7 @@ export default function CityViewport() {
           </span>
         </div>
 
-        {/* Line 2: Strictly Single-Line Action Tab Bar (Day/Night button removed!) */}
+        {/* Line 2: Strictly Single-Line Action Tab Bar */}
         <div className="pointer-events-auto flex w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             onClick={handleToggleFullscreen}
@@ -1380,6 +1410,7 @@ export default function CityViewport() {
               setHqStaffOpen(false);
               setUpgradesOpen(false);
               setArmyOpen(false);
+              setExpansion({ ...expansionRef.current, missionStats: { ...expansionRef.current.missionStats } });
               setMissionsOpen((v) => !v);
             }}
             className="relative shrink-0 whitespace-nowrap rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-extrabold text-slate-950 shadow hover:bg-amber-400"
