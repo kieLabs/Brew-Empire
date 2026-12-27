@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { CITY_PALETTE } from '@/data/cities/city1-brew-city';
 
+function makeFastTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
 export class MaterialLibrary {
   private cache = new Map<string, THREE.MeshLambertMaterial>();
   private texMatCache = new Map<string, THREE.Material>();
@@ -44,7 +53,7 @@ export class MaterialLibrary {
   get white() { return this.get('white', CITY_PALETTE.white); }
   get shadowBlob() { return this.get('shadowBlob', 0x0f172a, { transparent: true, opacity: 0.22 }); }
 
-  // Distinct Wall Color (contrasts cleanly with cream/light floor tiles) + Pine Teal Green Top Trim Strip
+  // Distinct Wall Colors + Pine Teal Green Top Trim Strip
   get wallPaint() { return this.get('wallPaint', 0xd8cbb8); }
   get wallCool() { return this.get('wallCool', 0xc9d8e6); }
   get pineTeal() { return this.get('pineTeal', 0x0f766e); }
@@ -53,70 +62,62 @@ export class MaterialLibrary {
   get rivalWall() { return this.get('rivalWall', 0x3f2e3e); }
   get rivalTrim() { return this.get('rivalTrim', 0x991b1b); }
 
-  // White Shirt Material with small crisp "G Tie" chest logo for all Hero Workers
+  // White Shirt Material with small crisp "G Tie" chest logo (compact 128x128 for ultra-low VRAM)
   get gTieWhiteShirt(): THREE.MeshLambertMaterial {
     const key = 'gTieWhiteShirtTex';
     if (!this.texMatCache.has(key)) {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 256;
+      canvas.width = 128;
+      canvas.height = 128;
       const ctx = canvas.getContext('2d')!;
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(0, 0, 128, 128);
 
-      // Subtle collar shadow & red pocket trim
       ctx.fillStyle = '#E2E8F0';
-      ctx.fillRect(0, 0, 256, 22);
+      ctx.fillRect(0, 0, 128, 11);
       ctx.fillStyle = '#DC2626';
-      ctx.fillRect(118, 22, 20, 145);
+      ctx.fillRect(59, 11, 10, 72);
 
-      // Small neat "G Tie" logo on left chest
       ctx.fillStyle = '#0F766E';
-      ctx.beginPath();
-      ctx.roundRect(148, 52, 92, 42, 8);
-      ctx.fill();
+      ctx.fillRect(74, 26, 46, 22);
       ctx.fillStyle = '#FEF08A';
-      ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('G Tie', 194, 74);
+      ctx.fillText('G Tie', 97, 37);
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
+      const tex = makeFastTexture(canvas);
       this.texMatCache.set(key, new THREE.MeshLambertMaterial({ map: tex }));
     }
     return this.texMatCache.get(key) as THREE.MeshLambertMaterial;
   }
 
-  // Mini "G Tie" branded plate for tabletops
+  // Mini "G Tie" branded plate for tabletops (128x64)
   createTableLogoMesh(width = 0.9, depth = 0.5): THREE.Mesh {
     const key = 'tableLogoMat';
     if (!this.texMatCache.has(key)) {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 128;
+      canvas.width = 128;
+      canvas.height = 64;
       const ctx = canvas.getContext('2d')!;
       ctx.fillStyle = '#0F766E';
-      ctx.beginPath();
-      ctx.roundRect(8, 8, 240, 112, 18);
-      ctx.fill();
+      ctx.fillRect(3, 3, 122, 58);
       ctx.strokeStyle = '#FBBF24';
-      ctx.lineWidth = 8;
-      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.strokeRect(3, 3, 122, 58);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 46px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('G TIE', 128, 52);
+      ctx.fillText('G TIE', 64, 26);
 
       ctx.fillStyle = '#FEF08A';
-      ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
-      ctx.fillText('GAMERKIE', 128, 94);
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+      ctx.fillText('GAMERKIE', 64, 48);
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
+      const tex = makeFastTexture(canvas);
       this.texMatCache.set(key, new THREE.MeshBasicMaterial({ map: tex }));
     }
     const mesh = new THREE.Mesh(
@@ -138,31 +139,30 @@ export class MaterialLibrary {
     const key = `sign_${text}_${bgHex}_${fgHex}_${subtext ?? ''}`;
     if (!this.texMatCache.has(key)) {
       const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = subtext ? 192 : 128;
+      canvas.width = 256;
+      canvas.height = subtext ? 96 : 64;
       const ctx = canvas.getContext('2d')!;
 
       ctx.fillStyle = bgHex;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 8;
-      ctx.strokeRect(6, 6, canvas.width - 12, canvas.height - 12);
+      ctx.lineWidth = 4;
+      ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
 
       ctx.fillStyle = fgHex;
-      ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, canvas.width / 2, subtext ? 66 : canvas.height / 2);
+      ctx.fillText(text, canvas.width / 2, subtext ? 33 : canvas.height / 2);
 
       if (subtext) {
         ctx.fillStyle = '#FEF08A';
-        ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-        ctx.fillText(subtext, canvas.width / 2, 134);
+        ctx.font = 'bold 17px system-ui, -apple-system, sans-serif';
+        ctx.fillText(subtext, canvas.width / 2, 67);
       }
 
-      const texture = new THREE.CanvasTexture(canvas);
-      texture.colorSpace = THREE.SRGBColorSpace;
+      const texture = makeFastTexture(canvas);
       this.texMatCache.set(key, new THREE.MeshBasicMaterial({ map: texture }));
     }
     return new THREE.Mesh(new THREE.PlaneGeometry(width, height), this.texMatCache.get(key)!);
@@ -172,13 +172,13 @@ export class MaterialLibrary {
     const group = new THREE.Group();
 
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(2.8, 0.12, 2.8),
+      new THREE.BoxGeometry(2.0, 0.1, 2.0),
       this.get('padRing', CITY_PALETTE.cashGreen, { transparent: true, opacity: 0.85, emissive: 0x16a34a })
     );
     base.position.y = 0.2;
     group.add(base);
 
-    const inner = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 2.2), this.warmCream);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.12, 1.55), this.warmCream);
     inner.position.y = 0.2;
     group.add(inner);
 
@@ -188,8 +188,8 @@ export class MaterialLibrary {
         ? `$${(cost / 1_000).toFixed(1)}K`
         : `$${cost}`;
 
-    const sign = this.createSignMesh(label.toUpperCase(), 3.6, 1.35, '#EF4444', '#FFFFFF', `BUY ${priceStr}`);
-    sign.position.set(0, 1.6, 0);
+    const sign = this.createSignMesh(label.toUpperCase(), 2.5, 0.95, '#EF4444', '#FFFFFF', `BUY ${priceStr}`);
+    sign.position.set(0, 1.25, 0);
     sign.rotation.x = -0.35;
     group.add(sign);
 
@@ -199,7 +199,11 @@ export class MaterialLibrary {
   dispose() {
     this.cache.forEach((m) => m.dispose());
     this.cache.clear();
-    this.texMatCache.forEach((m) => m.dispose());
+    this.texMatCache.forEach((m) => {
+      const mat = m as THREE.MeshBasicMaterial | THREE.MeshLambertMaterial;
+      if (mat.map) mat.map.dispose();
+      mat.dispose();
+    });
     this.texMatCache.clear();
   }
 }
