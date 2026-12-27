@@ -48,7 +48,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
 
       const size = canvas.width;
       const half = size / 2;
-      const scale = 1.45; // Shows slightly wider radius including Front Plaza & Downtown
+      const scale = 1.35;
 
       const toScreenX = (wx: number) => half + (wx - snap.playerX) * scale;
       const toScreenY = (wz: number) => half + (wz - snap.playerZ) * scale;
@@ -89,26 +89,42 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         if (ax < -4 || ax > size + 4 || ay < -4 || ay > size + 4) return;
 
         ctx.beginPath();
-        ctx.arc(ax, ay, a.kind === 'vip' ? 3.2 : a.kind === 'public' ? 2.0 : 2.3, 0, Math.PI * 2);
+        const rad =
+          a.kind === 'boss'
+            ? 4.2
+            : a.kind === 'thief' || a.kind === 'vip'
+              ? 3.2
+              : a.kind === 'public'
+                ? 1.9
+                : 2.3;
+        ctx.arc(ax, ay, rad, 0, Math.PI * 2);
         ctx.fillStyle =
-          a.kind === 'server'
-            ? '#38BDF8'
-            : a.kind === 'cleaner'
-              ? '#F59E0B'
-              : a.kind === 'vip'
-                ? '#FEF08A'
-                : a.kind === 'public'
-                  ? '#C084FC'
-                  : '#FB7185';
+          a.kind === 'thief' || a.kind === 'boss'
+            ? '#EF4444'
+            : a.kind === 'police'
+              ? '#3B82F6'
+              : a.kind === 'guard'
+                ? '#14B8A6'
+                : a.kind === 'soldier'
+                  ? '#4ADE80'
+                  : a.kind === 'server'
+                    ? '#38BDF8'
+                    : a.kind === 'cleaner'
+                      ? '#F59E0B'
+                      : a.kind === 'vip'
+                        ? '#FEF08A'
+                        : a.kind === 'public'
+                          ? '#C084FC'
+                          : '#FB7185';
         ctx.fill();
       });
 
       if (snap.nextGoal) {
         const rawX = toScreenX(snap.nextGoal.x);
         const rawY = toScreenY(snap.nextGoal.z);
-        const gx = Math.max(10, Math.min(size - 10, rawX));
-        const gy = Math.max(10, Math.min(size - 10, rawY));
-        const pulse = 4.5 + Math.sin(now * 0.008) * 1.8;
+        const gx = Math.max(9, Math.min(size - 9, rawX));
+        const gy = Math.max(9, Math.min(size - 9, rawY));
+        const pulse = 4.2 + Math.sin(now * 0.008) * 1.6;
 
         ctx.beginPath();
         ctx.arc(gx, gy, pulse, 0, Math.PI * 2);
@@ -117,7 +133,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+        ctx.arc(gx, gy, 3.0, 0, Math.PI * 2);
         ctx.fillStyle = '#EF4444';
         ctx.fill();
       }
@@ -126,10 +142,10 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
       ctx.translate(half, half);
       ctx.rotate(-snap.playerRotY + Math.PI);
       ctx.beginPath();
-      ctx.moveTo(0, -6.5);
-      ctx.lineTo(4.8, 5);
-      ctx.lineTo(0, 2.5);
-      ctx.lineTo(-4.8, 5);
+      ctx.moveTo(0, -6);
+      ctx.lineTo(4.4, 4.5);
+      ctx.lineTo(0, 2.2);
+      ctx.lineTo(-4.4, 4.5);
       ctx.closePath();
       ctx.fillStyle = '#FFFFFF';
       ctx.fill();
@@ -147,13 +163,13 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
     <button
       onClick={onExpandMap}
       title="Tap to open full City Map"
-      className="fixed right-3 bottom-3 z-20 overflow-hidden rounded-2xl border-2 border-white/65 bg-slate-950/90 shadow-2xl transition hover:scale-105 active:scale-95"
+      className="fixed right-2.5 bottom-2.5 z-20 overflow-hidden rounded-2xl border-2 border-white/65 bg-slate-950/90 shadow-2xl transition hover:scale-105 active:scale-95"
     >
-      <canvas ref={canvasRef} width={132} height={132} className="block h-[118px] w-[118px] sm:h-[132px] sm:w-[132px]" />
-      <div className="absolute top-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-emerald-300">
-        LIVE MAP
+      <canvas ref={canvasRef} width={120} height={120} className="block h-[96px] w-[96px] sm:h-[120px] sm:w-[120px]" />
+      <div className="absolute top-1 left-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-[8px] font-extrabold tracking-wider text-emerald-300">
+        MAP
       </div>
-      <div className="absolute right-1 bottom-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+      <div className="absolute right-1 bottom-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-[8px] font-bold text-amber-300">
         TAP
       </div>
     </button>
