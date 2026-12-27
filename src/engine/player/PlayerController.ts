@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { AREA_STAFF_ROLES, CITY_PALETTE, ZoneId } from '@/data/cities/city1-brew-city';
 import { NewBusinessProductId } from '@/data/businesses/four-new-businesses';
 import { CityBuilder } from '@/engine/city/CityBuilder';
+import {
+  attachWeaponToRig,
+  buildDetailedHumanoid,
+  HumanoidRig,
+  WeaponTier,
+} from '@/engine/city/HumanoidBuilder';
 import { AISystem, CounterProductId, CounterZone } from '@/engine/ai/AISystem';
 import { InteractiveBusinessEngine } from '@/engine/ai/InteractiveBusinessEngine';
 import {
@@ -21,9 +27,9 @@ interface ProductSpec {
 }
 
 const PRODUCTS: Record<BrewProductId, ProductSpec> = {
-  hot_tea: { id: 'hot_tea', name: 'Classic Hot Tea', price: 5 },
-  iced_tea: { id: 'iced_tea', name: 'Mint Iced Tea', price: 12 },
-  pastry: { id: 'pastry', name: 'Cafe Burger', price: 24 },
+  hot_tea: { id: 'hot_tea', name: 'G Tie Hot Tea', price: 5 },
+  iced_tea: { id: 'iced_tea', name: 'G Tie Iced Tea', price: 12 },
+  pastry: { id: 'pastry', name: 'G Tie Burger', price: 24 },
 };
 
 interface StackedItem {
@@ -90,7 +96,7 @@ export interface PlayerCallbacks {
 }
 
 export class PlayerController {
-  public readonly root = new THREE.Group();
+  public readonly root: THREE.Group;
   public cash = 40;
   public maxStack = 5;
   public moveSpeed = 5.2;
@@ -102,15 +108,11 @@ export class PlayerController {
 
   private readonly city: CityBuilder;
   private readonly callbacks: PlayerCallbacks;
+  private readonly rig: HumanoidRig;
   private ai?: AISystem;
   private biz?: InteractiveBusinessEngine;
   private effects?: EffectsManager;
 
-  private readonly leftLeg: THREE.Mesh;
-  private readonly rightLeg: THREE.Mesh;
-  private readonly leftArm: THREE.Mesh;
-  private readonly rightArm: THREE.Mesh;
-  private readonly bodyGroup = new THREE.Group();
   private readonly stackAnchor = new THREE.Group();
   private readonly scooterMesh = new THREE.Group();
   private readonly guideArrow = new THREE.Group();
@@ -136,20 +138,29 @@ export class PlayerController {
   private nearbySite: NearbyStaffSite | null = null;
   private lastPadHash = '';
   private lastSiteId = '';
-  private lastHint = 'Drag anywhere on screen to brew Tea & stock the Counter!';
+  private lastHint = 'Drag anywhere on screen to brew G Tie Tea & stock the Counter!';
   private readonly tmpVec = new THREE.Vector3();
 
   constructor(city: CityBuilder, callbacks: PlayerCallbacks) {
     this.city = city;
     this.callbacks = callbacks;
 
+    this.rig = buildDetailedHumanoid(this.city.mats, {
+      archetype: 'hero',
+      skinIndex: 0,
+    });
+    this.root = this.rig.root;
     this.root.position.set(0, 0, 3.6);
 
-    const { leftLeg, rightLeg, leftArm, rightArm } = this.buildBaristaMesh();
-    this.leftLeg = leftLeg;
-    this.rightLeg = rightLeg;
-    this.leftArm = leftArm;
-    this.rightArm = rightArm;
+    // Attach carrying tray to Hero's body
+    this.stackAnchor.position.set(0, 1.12, 0.62);
+    const tray = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.38, 0.34, 0.06, 12),
+      this.city.mats.pineTeal
+    );
+    tray.position.y = -0.05;
+    this.stackAnchor.add(tray);
+    this.rig.bodyGroup.add(this.stackAnchor);
 
     this.buildScooterMesh();
     this.city.scene.add(this.root);
@@ -170,11 +181,16 @@ export class PlayerController {
     this.effects = effects;
   }
 
+  public setWeaponTier(tier: WeaponTier) {
+    attachWeaponToRig(this.rig, tier, this.city.mats);
+  }
+
   public teleportTo(x: number, z: number) {
+    const maxX = this.city.isBorderGateOpen ? 154 : 92;
     this.root.position.set(
-      THREE.MathUtils.clamp(x, -90, 90),
+      THREE.MathUtils.clamp(x, -92, maxX),
       0,
-      THREE.MathUtils.clamp(z, -170, 95)
+      THREE.MathUtils.clamp(z, -170, 96)
     );
     this.velocity.set(0, 0, 0);
     this.prevVelocity.set(0, 0, 0);
@@ -194,9 +210,9 @@ export class PlayerController {
   public setScooterActive(active: boolean) {
     this.scooterActive = active;
     this.scooterMesh.visible = active;
-    this.bodyGroup.position.y = active ? 0.42 : 0;
-    this.leftLeg.position.y = active ? 0.68 : 0.48;
-    this.rightLeg.position.y = active ? 0.68 : 0.48;
+    this.rig.bodyGroup.position.y = active ? 0.42 : 0;
+    this.rig.leftLeg.position.y = active ? 0.94 : 0.72;
+    this.rig.rightLeg.position.y = active ? 0.94 : 0.72;
     this.emitHud();
   }
 
@@ -246,6 +262,12 @@ export class PlayerController {
     return false;
   }
 
+  public isNearArmyBarracks(): boolean {
+    const barracksOpen = Boolean(this.city.entities.get('z5_army_barracks')?.unlocked);
+    if (!barracksOpen) return false;
+    return Math.hypot(this.root.position.x - 76, this.root.position.z - -14) < 5.0;
+  }
+
   public spendCash(amount: number): boolean {
     if (this.cash < amount) return false;
     this.cash -= amount;
@@ -253,59 +275,14 @@ export class PlayerController {
     return true;
   }
 
-  private buildBaristaMesh() {
-    const mats = this.city.mats;
-    const skinMat = mats.get('baristaSkin', 0xfdba74);
-    const pantsMat = mats.get('baristaPants', 0x1e293b);
-
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.72, 16), mats.shadowBlob);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.16;
-    this.root.add(shadow);
-
-    const legGeo = new THREE.BoxGeometry(0.26, 0.65, 0.26);
-    const leftLeg = new THREE.Mesh(legGeo, pantsMat);
-    leftLeg.position.set(-0.18, 0.48, 0);
-    const rightLeg = new THREE.Mesh(legGeo, pantsMat);
-    rightLeg.position.set(0.18, 0.48, 0);
-    this.root.add(leftLeg, rightLeg);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.82, 0.42), mats.warmCream);
-    torso.position.y = 1.15;
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.08), mats.brewGreen);
-    apron.position.set(0, 1.08, 0.22);
-    this.bodyGroup.add(torso, apron);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), skinMat);
-    head.position.y = 1.88;
-    const capTop = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.6), mats.brewGreen);
-    capTop.position.y = 2.18;
-    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.07, 0.28), mats.amberGold);
-    capBrim.position.set(0, 2.1, 0.36);
-
-    const eyeGeo = new THREE.BoxGeometry(0.08, 0.08, 0.05);
-    const leftEye = new THREE.Mesh(eyeGeo, mats.darkRoof);
-    leftEye.position.set(-0.13, 1.9, 0.28);
-    const rightEye = new THREE.Mesh(eyeGeo, mats.darkRoof);
-    rightEye.position.set(0.13, 1.9, 0.28);
-    this.bodyGroup.add(head, capTop, capBrim, leftEye, rightEye);
-
-    const armGeo = new THREE.BoxGeometry(0.22, 0.62, 0.22);
-    const leftArm = new THREE.Mesh(armGeo, mats.warmCream);
-    leftArm.position.set(-0.48, 1.18, 0.12);
-    const rightArm = new THREE.Mesh(armGeo, mats.warmCream);
-    rightArm.position.set(0.48, 1.18, 0.12);
-    this.bodyGroup.add(leftArm, rightArm);
-
-    this.stackAnchor.position.set(0, 1.12, 0.62);
-    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.34, 0.06, 12), mats.darkRoof);
-    tray.position.y = -0.05;
-    this.stackAnchor.add(tray);
-    this.bodyGroup.add(this.stackAnchor);
-
-    this.root.add(this.bodyGroup);
-
-    return { leftLeg, rightLeg, leftArm, rightArm };
+  // Used by Thieves & Angry Customer penalties (never drops below $0)
+  public deductCashSafe(amount: number): number {
+    const taken = Math.min(Math.floor(this.cash), Math.max(0, Math.floor(amount)));
+    if (taken > 0) {
+      this.cash -= taken;
+      this.emitHud();
+    }
+    return taken;
   }
 
   private buildScooterMesh() {
@@ -313,7 +290,7 @@ export class PlayerController {
     const deck = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.22, 1.85), mats.amberGold);
     deck.position.set(0, 0.45, 0);
 
-    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), mats.brewGreen);
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), mats.pineTeal);
     stem.position.set(0, 0.98, 0.72);
     stem.rotation.x = -0.18;
 
@@ -323,7 +300,7 @@ export class PlayerController {
     const headlight = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), mats.goldBright);
     headlight.position.set(0, 1.2, 0.82);
 
-    const rearBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.55, 0.55), mats.brewGreen);
+    const rearBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.55, 0.55), mats.pineTeal);
     rearBox.position.set(0, 0.82, -0.68);
 
     const wheelGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.22, 10);
@@ -380,7 +357,7 @@ export class PlayerController {
     const ringGeo = new THREE.RingGeometry(1.15, 1.45, 24);
     const specs: Array<{ x: number; z: number; color: number }> = [
       { x: -4.0, z: 3.9, color: CITY_PALETTE.amberGold },
-      { x: 0.0, z: 4.5, color: CITY_PALETTE.brewGreen },
+      { x: 0.0, z: 4.5, color: 0x0f766e },
       { x: 3.8, z: 5.5, color: CITY_PALETTE.cashGreen },
     ];
 
@@ -461,7 +438,6 @@ export class PlayerController {
   private dropMatchingCafeItemOntoCounter(counter: CounterZone) {
     if (!this.ai || this.stack.length === 0) return;
 
-    // Find top-most cafe item in hand that fits on this counter
     let matchIdx = -1;
     for (let i = this.stack.length - 1; i >= 0; i--) {
       const it = this.stack[i];
@@ -588,9 +564,10 @@ export class PlayerController {
       this.velocity.set(0, 0, 0);
     }
 
-    // Expanded bounds covering North Waterfront (-170) to South Hospital/Mega Mall (+95)
-    this.root.position.x = THREE.MathUtils.clamp(this.root.position.x + this.velocity.x * step, -90, 90);
-    this.root.position.z = THREE.MathUtils.clamp(this.root.position.z + this.velocity.z * step, -170, 95);
+    // Dynamic bounds: expands into Shadow City (x up to 154) once War Gate opens!
+    const maxX = this.city.isBorderGateOpen ? 154 : 94;
+    this.root.position.x = THREE.MathUtils.clamp(this.root.position.x + this.velocity.x * step, -94, maxX);
+    this.root.position.z = THREE.MathUtils.clamp(this.root.position.z + this.velocity.z * step, -170, 98);
     this.resolveSolidCollisions();
 
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -602,22 +579,22 @@ export class PlayerController {
       this.root.rotation.y += diff * Math.min(1, step * (this.scooterActive ? 10 : 13));
 
       if (this.scooterActive) {
-        this.leftLeg.rotation.x = 0.2;
-        this.rightLeg.rotation.x = 0.2;
+        this.rig.leftLeg.rotation.x = 0.2;
+        this.rig.rightLeg.rotation.x = 0.2;
         this.scooterMesh.rotation.z = THREE.MathUtils.lerp(this.scooterMesh.rotation.z, -diff * 0.22, step * 9);
       } else {
         this.walkCycle += step * speed * 2.15;
         const swing = Math.sin(this.walkCycle) * 0.62;
-        this.leftLeg.rotation.x = swing;
-        this.rightLeg.rotation.x = -swing;
-        this.bodyGroup.position.y = Math.abs(Math.cos(this.walkCycle)) * 0.065;
+        this.rig.leftLeg.rotation.x = swing;
+        this.rig.rightLeg.rotation.x = -swing;
+        this.rig.bodyGroup.position.y = Math.abs(Math.cos(this.walkCycle)) * 0.065;
       }
     } else {
-      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, 0, step * 10);
-      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0, step * 10);
+      this.rig.leftLeg.rotation.x = THREE.MathUtils.lerp(this.rig.leftLeg.rotation.x, 0, step * 10);
+      this.rig.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rig.rightLeg.rotation.x, 0, step * 10);
       this.scooterMesh.rotation.z = THREE.MathUtils.lerp(this.scooterMesh.rotation.z, 0, step * 10);
-      this.bodyGroup.position.y = THREE.MathUtils.lerp(
-        this.bodyGroup.position.y,
+      this.rig.bodyGroup.position.y = THREE.MathUtils.lerp(
+        this.rig.bodyGroup.position.y,
         this.scooterActive ? 0.42 : 0,
         step * 10
       );
@@ -629,9 +606,9 @@ export class PlayerController {
         : this.scooterActive
           ? -0.85
           : Math.sin(this.walkCycle) * (speed > 0.2 ? 0.42 : 0);
-    this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, armLift, step * 12);
-    this.rightArm.rotation.x = THREE.MathUtils.lerp(
-      this.rightArm.rotation.x,
+    this.rig.leftArm.rotation.x = THREE.MathUtils.lerp(this.rig.leftArm.rotation.x, armLift, step * 12);
+    this.rig.rightArm.rotation.x = THREE.MathUtils.lerp(
+      this.rig.rightArm.rotation.x,
       this.stack.length > 0 || this.scooterActive ? armLift : -armLift,
       step * 12
     );
@@ -650,22 +627,36 @@ export class PlayerController {
   }
 
   private resolveSolidCollisions() {
-    const px = this.root.position.x;
-    const pz = this.root.position.z;
-    const radius = this.scooterActive ? 0.72 : 0.55;
+    const radius = this.scooterActive ? 0.72 : 0.56;
     const boxes = this.city.getSolidColliders();
 
-    for (const box of boxes) {
-      const closestX = THREE.MathUtils.clamp(px, box.minX, box.maxX);
-      const closestZ = THREE.MathUtils.clamp(pz, box.minZ, box.maxZ);
-      const dx = this.root.position.x - closestX;
-      const dz = this.root.position.z - closestZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < radius * radius && distSq > 0.0001) {
-        const dist = Math.sqrt(distSq);
-        const push = radius - dist;
-        this.root.position.x += (dx / dist) * push;
-        this.root.position.z += (dz / dist) * push;
+    // 2-pass push resolution so corner intersections never allow clipping through tables or walls
+    for (let pass = 0; pass < 2; pass++) {
+      for (const box of boxes) {
+        const closestX = THREE.MathUtils.clamp(this.root.position.x, box.minX, box.maxX);
+        const closestZ = THREE.MathUtils.clamp(this.root.position.z, box.minZ, box.maxZ);
+        const dx = this.root.position.x - closestX;
+        const dz = this.root.position.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+          if (distSq > 0.0001) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            this.root.position.x += (dx / dist) * push;
+            this.root.position.z += (dz / dist) * push;
+          } else {
+            // Inside box fallback: push out along nearest edge
+            const dl = Math.abs(this.root.position.x - box.minX);
+            const dr = Math.abs(box.maxX - this.root.position.x);
+            const dt = Math.abs(this.root.position.z - box.minZ);
+            const db = Math.abs(box.maxZ - this.root.position.z);
+            const minEdge = Math.min(dl, dr, dt, db);
+            if (minEdge === dl) this.root.position.x = box.minX - radius;
+            else if (minEdge === dr) this.root.position.x = box.maxX + radius;
+            else if (minEdge === dt) this.root.position.z = box.minZ - radius;
+            else this.root.position.z = box.maxZ + radius;
+          }
+        }
       }
     }
   }
@@ -718,7 +709,6 @@ export class PlayerController {
     const px = this.root.position.x;
     const pz = this.root.position.z;
 
-    // 1. Cafe & Tea Cart Pickup Stations
     let activeBrewProduct: BrewProductId | null = null;
     if (Math.hypot(px - -4.0, pz - 3.9) < 2.2 || Math.hypot(px - -4.0, pz - 2.0) < 2.8) {
       activeBrewProduct = 'hot_tea';
@@ -734,7 +724,6 @@ export class PlayerController {
       activeBrewProduct = 'pastry';
     }
 
-    // 2. New 4 Interactive Businesses Pickup Stations (Timber, Lodge, Hospital, Mega Mall)
     const bizPickup = !activeBrewProduct ? this.biz?.findNearbyPickupStation(px, pz) ?? null : null;
 
     if ((activeBrewProduct || bizPickup) && this.stack.length < this.maxStack) {
@@ -757,13 +746,11 @@ export class PlayerController {
       this.brewTimer = Math.min(this.brewTimer, this.brewInterval * 0.4);
     }
 
-    // 3. Cafe Serving Counters (Zone 1 & Zone 2)
     const atZ1Counter = Math.hypot(px - 0, pz - 4.5) < 2.3;
     const atZ2Counter =
       Boolean(this.city.entities.get('z2_cafe_shell')?.unlocked) &&
       Math.hypot(px - -5.5, pz - -11.0) < 3.6;
 
-    // 4. New 4 Businesses Serving Counters
     const nearbyBizCounter = !atZ1Counter && !atZ2Counter ? this.biz?.findNearbyCounter(px, pz) ?? null : null;
 
     if (atZ1Counter || atZ2Counter) {
@@ -837,7 +824,6 @@ export class PlayerController {
       this.serveTimer = 0;
     }
 
-    // 5. Table Cleaning & Trash Bin
     if (this.ai && this.ai.tryCleanNearbyTable(this.root.position, dt)) {
       audio.playCleanPop();
       this.effects?.spawnTextPopup(
@@ -913,7 +899,7 @@ export class PlayerController {
         collectedSum,
         collectedSum >= 25
       );
-      this.setHint('Follow the golden arrow to expand Brew City!');
+      this.setHint('Follow the golden arrow to expand G Tie City!');
       this.emitHud();
     }
   }
@@ -979,9 +965,12 @@ export class PlayerController {
               this.padPaid.delete(ent.id);
               audio.playUnlockFanfare(ent.config.zone >= 5);
 
-              if (ent.id === 'z6_brew_tower_hq') {
-                this.effects?.startFireworksShow(12, new THREE.Vector3(0, 0, -152));
-                this.callbacks.onBanner('YOU OWN THE CITY — WELCOME TO BREW CITY!');
+              if (ent.id === 'z6_city_wall_gate') {
+                this.effects?.startFireworksShow(8, new THREE.Vector3(96, 0, 15));
+                this.callbacks.onBanner('G TIE CITY WALL BUILT! THIEVES BLOCKED — READY FOR FINAL WAR!');
+              } else if (ent.id === 'z6_brew_tower_hq') {
+                this.effects?.startFireworksShow(10, new THREE.Vector3(0, 0, -152));
+                this.callbacks.onBanner('G TIE CITY HALL OWNED — BUILD CITY WALL FOR FINAL WAR!');
               } else {
                 if (ent.config.zone >= 5) {
                   this.effects?.launchFireworkAt(ent.root.position);
@@ -1067,6 +1056,7 @@ export class PlayerController {
     this.lastPadHash = '';
     this.lastSiteId = '';
     this.setScooterActive(false);
+    this.setWeaponTier(0);
     this.applyUpgradeLevels({ ...DEFAULT_UPGRADES });
 
     while (this.stack.length > 0) {
@@ -1081,7 +1071,7 @@ export class PlayerController {
       const b = this.cashBills.pop()!;
       this.city.scene.remove(b.mesh);
     }
-    this.setHint('Drag anywhere on screen to brew Tea & stock the Counter!');
+    this.setHint('Drag anywhere on screen to brew G Tie Tea & stock the Counter!');
     this.emitHud();
   }
 
