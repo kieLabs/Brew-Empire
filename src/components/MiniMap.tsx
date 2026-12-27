@@ -35,7 +35,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
 
     const draw = (now: number) => {
       rafId = requestAnimationFrame(draw);
-      if (now - lastDraw < 65) return;
+      if (document.hidden || now - lastDraw < 140) return;
       lastDraw = now;
 
       const canvas = canvasRef.current;
@@ -124,7 +124,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
         const rawY = toScreenY(snap.nextGoal.z);
         const gx = Math.max(9, Math.min(size - 9, rawX));
         const gy = Math.max(9, Math.min(size - 9, rawY));
-        const pulse = 4.2 + Math.sin(now * 0.008) * 1.6;
+        const pulse = 4.2 + Math.sin(now * 0.008) * 1.5;
 
         ctx.beginPath();
         ctx.arc(gx, gy, pulse, 0, Math.PI * 2);
@@ -165,7 +165,7 @@ export default function MiniMap({ getSnapshot, onExpandMap }: MiniMapProps) {
       title="Tap to open full City Map"
       className="fixed right-2.5 bottom-2.5 z-20 overflow-hidden rounded-2xl border-2 border-white/65 bg-slate-950/90 shadow-2xl transition hover:scale-105 active:scale-95"
     >
-      <canvas ref={canvasRef} width={120} height={120} className="block h-[96px] w-[96px] sm:h-[120px] sm:w-[120px]" />
+      <canvas ref={canvasRef} width={112} height={112} className="block h-[96px] w-[96px] sm:h-[116px] sm:w-[116px]" />
       <div className="absolute top-1 left-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-[8px] font-extrabold tracking-wider text-emerald-300">
         MAP
       </div>
