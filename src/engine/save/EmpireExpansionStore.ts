@@ -6,10 +6,51 @@ import {
   ZoneId,
 } from '@/data/cities/city1-brew-city';
 import { SCOOTER_COST } from '@/engine/save/SaveManager';
+import { WeaponTier } from '@/engine/city/HumanoidBuilder';
 
 export { SCOOTER_COST };
 export type AreaStaffKey = string;
 export type AreaStaffDef = AreaStaffConfig;
+
+export interface AngryCustomerCall {
+  id: string;
+  source: 'cafe' | 'biz';
+  locationLabel: string;
+  settleCost: number; // $10 - $100
+  secondsLeft: number;
+  x: number;
+  z: number;
+}
+
+export interface ArmyWeaponSpec {
+  tier: WeaponTier;
+  name: string;
+  description: string;
+  cost: number;
+  damage: number;
+  range: number;
+}
+
+export const ARMY_WEAPONS: ArmyWeaponSpec[] = [
+  { tier: 0, name: 'Unarmed', description: 'Basic street defense', cost: 0, damage: 6, range: 2.5 },
+  { tier: 1, name: 'Steel Sword', description: 'Sharp low-poly blade for Hero & Army', cost: 25000, damage: 18, range: 3.4 },
+  { tier: 2, name: 'Sword & Pine Shield', description: 'Adds G Tie Shield (+45% durability)', cost: 90000, damage: 30, range: 3.6 },
+  { tier: 3, name: 'Arcade Blaster Pistol', description: 'Ranged energy bolts against thieves & enemies', cost: 320000, damage: 48, range: 9.5 },
+  { tier: 4, name: 'Tactical Heavy Rifle', description: 'Rapid ranged fire + Steel Chest Armor', cost: 1400000, damage: 82, range: 13.0 },
+  { tier: 5, name: 'Golden Empire Rifle & Shield', description: 'Ultimate G Tie War Gear to defeat Shadow Boss', cost: 6500000, damage: 145, range: 15.5 },
+];
+
+export const MAX_ARMY_SQUAD = 12;
+export const MAX_ARMY_ARMOR = 5;
+export const FINAL_WAR_REWARD = 5_000_000_000; // $5 Billion Grand Jackpot!
+
+export function getArmySoldierCost(currentCount: number): number {
+  return Math.round(28000 * Math.pow(1.82, currentCount));
+}
+
+export function getArmyArmorCost(currentLevel: number): number {
+  return Math.round(60000 * Math.pow(2.4, currentLevel));
+}
 
 export interface MissionDef {
   id: string;
@@ -26,6 +67,8 @@ export interface MissionStats {
   buildingsUnlocked: number;
   staffHired: number;
   cashEarned: number;
+  thievesCaught: number;
+  angrySettled: number;
 }
 
 export interface ExpansionDataV1 {
@@ -33,6 +76,10 @@ export interface ExpansionDataV1 {
   tableSpaceLevel: number;
   scooterOwned: boolean;
   areaStaff: Record<string, number>;
+  armyWeaponTier: WeaponTier;
+  armySquadSize: number;
+  armyArmorLevel: number;
+  warWon: boolean;
   missionStats: MissionStats;
   claimedMissions: string[];
   stars: number;
@@ -45,13 +92,14 @@ export const EXPANSION_STORAGE_KEY = 'brew_empire_expansion_v2';
 export const AREA_STAFF_CATALOG: AreaStaffDef[] = AREA_STAFF_ROLES;
 
 export const DAILY_MISSIONS: MissionDef[] = [
-  { id: 'm_serve_15', title: 'Serve 15 Fresh Orders', statKey: 'cupsServed', target: 15, cashReward: 120, starReward: 1 },
-  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', statKey: 'tablesCleaned', target: 5, cashReward: 180, starReward: 1 },
-  { id: 'm_hire_2', title: 'Hire 2 Staff Members', statKey: 'staffHired', target: 2, cashReward: 320, starReward: 2 },
-  { id: 'm_unlock_7', title: 'Unlock 7 City Properties', statKey: 'buildingsUnlocked', target: 7, cashReward: 750, starReward: 2 },
-  { id: 'm_serve_75', title: 'Serve 75 Total Orders', statKey: 'cupsServed', target: 75, cashReward: 1600, starReward: 3 },
-  { id: 'm_cash_15k', title: 'Earn $15,000 Total Cash', statKey: 'cashEarned', target: 15000, cashReward: 2200, starReward: 3 },
-  { id: 'm_unlock_20', title: 'Own 20 City Landmarks', statKey: 'buildingsUnlocked', target: 20, cashReward: 18000, starReward: 5 },
+  { id: 'm_serve_20', title: 'Serve 20 G Tie Orders', statKey: 'cupsServed', target: 20, cashReward: 200, starReward: 1 },
+  { id: 'm_clean_5', title: 'Clean 5 Messy Tables', statKey: 'tablesCleaned', target: 5, cashReward: 260, starReward: 1 },
+  { id: 'm_settle_2', title: 'Settle 2 Angry Customer Calls', statKey: 'angrySettled', target: 2, cashReward: 420, starReward: 2 },
+  { id: 'm_hire_3', title: 'Hire 3 G Tie Staff or Guards', statKey: 'staffHired', target: 3, cashReward: 650, starReward: 2 },
+  { id: 'm_thief_3', title: 'Catch 3 Shadow City Thieves', statKey: 'thievesCaught', target: 3, cashReward: 1800, starReward: 3 },
+  { id: 'm_unlock_10', title: 'Unlock 10 G Tie Properties', statKey: 'buildingsUnlocked', target: 10, cashReward: 4500, starReward: 3 },
+  { id: 'm_cash_50k', title: 'Earn $50,000 Total Cash', statKey: 'cashEarned', target: 50000, cashReward: 8500, starReward: 4 },
+  { id: 'm_unlock_25', title: 'Own 25 G Tie Landmarks', statKey: 'buildingsUnlocked', target: 25, cashReward: 45000, starReward: 5 },
 ];
 
 export function createDefaultExpansion(): ExpansionDataV1 {
@@ -60,16 +108,22 @@ export function createDefaultExpansion(): ExpansionDataV1 {
     areaStaff[role.id] = 0;
   }
   return {
-    version: 2,
+    version: 3,
     tableSpaceLevel: 0,
     scooterOwned: false,
     areaStaff,
+    armyWeaponTier: 0,
+    armySquadSize: 0,
+    armyArmorLevel: 0,
+    warWon: false,
     missionStats: {
       cupsServed: 0,
       tablesCleaned: 0,
       buildingsUnlocked: 4,
       staffHired: 0,
       cashEarned: 0,
+      thievesCaught: 0,
+      angrySettled: 0,
     },
     claimedMissions: [],
     stars: 0,
@@ -79,11 +133,10 @@ export function createDefaultExpansion(): ExpansionDataV1 {
 }
 
 export function getAreaStaffCost(def: AreaStaffDef, currentCount: number): number {
-  return Math.round(def.cost * Math.pow(1.85, currentCount));
+  return Math.round(def.cost * Math.pow(1.9, currentCount));
 }
 
 export function getFameMultiplier(prestigeLevel: number): number {
-  // Balanced Prestige growth: +50% per prestige level instead of exponential explosion
   return 1 + Math.max(0, prestigeLevel) * 0.5;
 }
 
@@ -99,13 +152,6 @@ export function hasZoneHRManager(zone: ZoneId, areaStaff: Record<string, number>
   return (areaStaff['staff_city_hall'] ?? 0) > 0;
 }
 
-/**
- * Real Tycoon Economy Formula:
- * - Unlocked building without its own staff earns 25% base output.
- * - Hiring that building's dedicated server/worker lifts it to 75% (+15% for extra worker).
- * - Hiring that Zone's HR Manager brings it to 100% full efficiency.
- * - Each Brew HQ Finance Accountant adds +8% global ledger boost (max +32%).
- */
 export function computeManagedCityIncomePerSec(
   unlockedIds: Set<string>,
   areaStaff: Record<string, number>
@@ -170,7 +216,7 @@ export function calculateOfflineEarnings(
   const secondsAway = Math.floor((Date.now() - savedAtMs) / 1000);
   if (secondsAway < 30 || incomePerSec <= 0) return null;
   const cappedSeconds = Math.min(secondsAway, 8 * 3600);
-  const earned = Math.max(10, Math.round(cappedSeconds * incomePerSec * 0.35));
+  const earned = Math.max(10, Math.round(cappedSeconds * incomePerSec * 0.3));
   return { secondsAway: cappedSeconds, earned };
 }
 
@@ -181,9 +227,14 @@ export function loadExpansion(): ExpansionDataV1 {
     const raw = window.localStorage.getItem(EXPANSION_STORAGE_KEY);
     if (!raw) return fallback;
     const obj = JSON.parse(raw) as Partial<ExpansionDataV1>;
+    const tier = typeof obj.armyWeaponTier === 'number' ? Math.max(0, Math.min(5, Math.floor(obj.armyWeaponTier))) : 0;
     return {
       ...fallback,
       ...obj,
+      armyWeaponTier: tier as WeaponTier,
+      armySquadSize: typeof obj.armySquadSize === 'number' ? Math.max(0, Math.min(MAX_ARMY_SQUAD, Math.floor(obj.armySquadSize))) : 0,
+      armyArmorLevel: typeof obj.armyArmorLevel === 'number' ? Math.max(0, Math.min(MAX_ARMY_ARMOR, Math.floor(obj.armyArmorLevel))) : 0,
+      warWon: Boolean(obj.warWon),
       areaStaff: { ...fallback.areaStaff, ...(obj.areaStaff ?? {}) },
       missionStats: { ...fallback.missionStats, ...(obj.missionStats ?? {}) },
       claimedMissions: Array.isArray(obj.claimedMissions) ? obj.claimedMissions : [],
