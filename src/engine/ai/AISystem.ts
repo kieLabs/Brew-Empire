@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AREA_STAFF_ROLES, CITY_PALETTE } from '@/data/cities/city1-brew-city';
 import { CityBuilder } from '@/engine/city/CityBuilder';
+import { drawRoundedRect, getSharedBoxGeo, getSharedCylGeo } from '@/engine/city/Materials';
 import { buildDetailedHumanoid, HumanoidRig } from '@/engine/city/HumanoidBuilder';
 import { AngryCustomerCall } from '@/engine/save/EmpireExpansionStore';
 
@@ -179,7 +180,6 @@ export interface AICallbacks {
   onAngryTimeout?: (penalty: number, locationLabel: string) => void;
 }
 
-// Strict Customer & Public Palette: ZERO White and ZERO Red (reserved for G Tie Staff)
 const CUSTOMER_SHIRTS = [0x2563eb, 0x9333ea, 0x0d9488, 0xea580c, 0x16a34a, 0x0284c7, 0xd97706];
 
 const TRASH_BIN_POS = new THREE.Vector3(-7.0, 0, 2.0);
@@ -257,6 +257,10 @@ const PRODUCT_STACK_HEIGHT: Record<CounterProductId, number> = {
 };
 
 const ALL_PRODUCTS: CounterProductId[] = ['pastry', 'iced_tea', 'hot_tea'];
+const SHARED_BUBBLE_GEO = new THREE.PlaneGeometry(1.6, 0.52);
+const SHARED_TAG_GEO = new THREE.PlaneGeometry(1.7, 0.42);
+const SHARED_CLEAN_GEO = new THREE.PlaneGeometry(1.25, 0.45);
+const SHARED_BUN_GEO = new THREE.SphereGeometry(0.2, 8, 6);
 
 export class AISystem {
   private readonly city: CityBuilder;
@@ -283,7 +287,7 @@ export class AISystem {
   private southBusTimer = 4;
 
   private dtSpawnTimer = 3.0;
-  private venueSpawnTimer = 1.0;
+  private venueSpawnTimer = 1.2;
   private maxStackPerProduct = 6;
   private hiredAreaStaff: Record<string, number> = {};
 
@@ -294,7 +298,7 @@ export class AISystem {
 
   private nextId = 1;
   private customerSpawnCount = 0;
-  private spawnTimer = 0.8;
+  private spawnTimer = 0.9;
   private areaCheckTimer = 0;
   private cleanProgress = 0;
   private lastHudHash = '';
@@ -369,12 +373,10 @@ export class AISystem {
     const specs: Array<{ x: number; z: number; dir: 1 | -1; minX: number; maxX: number }> = [
       { x: -38, z: 9.6, dir: 1, minX: -68, maxX: 68 },
       { x: 18, z: 9.6, dir: -1, minX: -68, maxX: 68 },
-      { x: -50, z: 20.6, dir: 1, minX: -72, maxX: 72 },
+      { x: -46, z: 20.6, dir: 1, minX: -72, maxX: 72 },
       { x: 28, z: 20.6, dir: -1, minX: -72, maxX: 72 },
       { x: -24, z: 49.4, dir: 1, minX: -68, maxX: 68 },
       { x: 24, z: 49.4, dir: -1, minX: -68, maxX: 68 },
-      { x: -34, z: 86.5, dir: 1, minX: -60, maxX: 60 },
-      { x: 34, z: 86.5, dir: -1, minX: -60, maxX: 60 },
     ];
 
     specs.forEach((sp, idx) => {
@@ -399,50 +401,48 @@ export class AISystem {
     });
   }
 
+  // Safe WebView-compatible low-VRAM bubble texture (NO ctx.roundRect crash!)
   private getBubbleMaterial(text: string, bg = '#FFFFFF', fg = '#0F172A'): THREE.MeshBasicMaterial {
     const key = `${text}_${bg}_${fg}`;
     if (!this.bubbleCache.has(key)) {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 88;
-      const ctx = canvas.getContext('2d')!;
+      canvas.width = 128;
+      canvas.height = 44;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = bg;
+        drawRoundedRect(ctx, 3, 3, 122, 38, 10);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#0F172A';
+        ctx.stroke();
 
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.roundRect(6, 6, 244, 76, 22);
-      ctx.fill();
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = '#0F172A';
-      ctx.stroke();
-
-      ctx.fillStyle = fg;
-      ctx.font = 'bold 25px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, 128, 45);
+        ctx.fillStyle = fg;
+        ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 64, 22);
+      }
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       this.bubbleCache.set(key, new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
     }
     return this.bubbleCache.get(key)!;
   }
 
-  private createFlatSignMesh(text: string, w: number, h: number, bg: string, fg: string): THREE.Mesh {
-    const mat = this.getBubbleMaterial(text, bg, fg);
-    return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-  }
-
   private buildStaffRig(tagText: string, archetype: 'worker' | 'manager' | 'cleaner'): HumanoidRig {
     const rig = buildDetailedHumanoid(this.city.mats, { archetype });
-    const tag = this.createFlatSignMesh(
+    const mat = this.getBubbleMaterial(
       tagText,
-      1.75,
-      0.44,
       archetype === 'manager' ? '#F59E0B' : '#DC2626',
       archetype === 'manager' ? '#0F172A' : '#FFFFFF'
     );
-    tag.position.set(0, 2.75, 0);
+    const tag = new THREE.Mesh(SHARED_TAG_GEO, mat);
+    tag.position.set(0, 2.7, 0);
     rig.root.add(tag);
     return rig;
   }
@@ -452,38 +452,33 @@ export class AISystem {
     const mats = this.city.mats;
 
     if (productId === 'pastry') {
-      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.22, 0.04, 10), mats.white);
+      const plate = new THREE.Mesh(getSharedCylGeo(0.26, 0.22, 0.04, 8), mats.white);
       plate.position.y = 0.02;
-      const bottomBun = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.19, 0.08, 10), mats.amberGold);
+      const bottomBun = new THREE.Mesh(getSharedCylGeo(0.2, 0.19, 0.08, 8), mats.amberGold);
       bottomBun.position.y = 0.08;
-      const patty = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.06, 10), mats.wood);
+      const patty = new THREE.Mesh(getSharedCylGeo(0.21, 0.21, 0.06, 8), mats.wood);
       patty.position.y = 0.14;
-      const lettuce = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 10), mats.parkGrass);
-      lettuce.position.y = 0.19;
-      const topBun = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mats.amberGold);
+      const topBun = new THREE.Mesh(SHARED_BUN_GEO, mats.amberGold);
       topBun.scale.set(1, 0.5, 1);
-      topBun.position.y = 0.23;
-      g.add(plate, bottomBun, patty, lettuce, topBun);
+      topBun.position.y = 0.21;
+      g.add(plate, bottomBun, patty, topBun);
     } else if (productId === 'iced_tea') {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.32, 10), mats.glass);
+      const body = new THREE.Mesh(getSharedCylGeo(0.17, 0.13, 0.32, 8), mats.glass);
       body.position.y = 0.16;
       const drink = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.1, 0.23, 10),
+        getSharedCylGeo(0.14, 0.1, 0.23, 8),
         mats.get('icedTeaLiquid', 0x0284c7)
       );
       drink.position.y = 0.13;
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 10), mats.white);
+      const lid = new THREE.Mesh(getSharedCylGeo(0.18, 0.18, 0.04, 8), mats.white);
       lid.position.y = 0.33;
-      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 6), mats.pineTeal);
-      straw.position.set(0.04, 0.39, 0);
-      straw.rotation.z = -0.15;
-      g.add(body, drink, lid, straw);
+      g.add(body, drink, lid);
     } else {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.3, 10), mats.warmCream);
+      const body = new THREE.Mesh(getSharedCylGeo(0.16, 0.12, 0.3, 8), mats.warmCream);
       body.position.y = 0.15;
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.135, 0.11, 10), mats.pineTeal);
+      const sleeve = new THREE.Mesh(getSharedCylGeo(0.155, 0.135, 0.11, 8), mats.pineTeal);
       sleeve.position.y = 0.14;
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.17, 0.05, 10), mats.white);
+      const lid = new THREE.Mesh(getSharedCylGeo(0.18, 0.17, 0.05, 8), mats.white);
       lid.position.y = 0.31;
       g.add(body, sleeve, lid);
     }
@@ -494,11 +489,11 @@ export class AISystem {
   private createDeliveryBoxProp(color: number): THREE.Group {
     const g = new THREE.Group();
     const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.58, 0.42, 0.48),
+      getSharedBoxGeo(0.58, 0.42, 0.48),
       this.city.mats.get(`dbox_${color}`, color)
     );
     box.position.y = 0.21;
-    const tape = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.14), this.city.mats.warmCream);
+    const tape = new THREE.Mesh(getSharedBoxGeo(0.6, 0.08, 0.14), this.city.mats.warmCream);
     tape.position.y = 0.24;
     g.add(box, tape);
     return g;
@@ -507,7 +502,7 @@ export class AISystem {
   private createTrashCupProp(): THREE.Group {
     const g = new THREE.Group();
     const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.15, 0.11, 0.28, 8),
+      getSharedCylGeo(0.15, 0.11, 0.28, 6),
       this.city.mats.get('trashCupMat', 0x64748b)
     );
     body.position.y = 0.14;
@@ -542,11 +537,7 @@ export class AISystem {
     c.rig.phoneMesh.visible = false;
     c.rig.rightArm.rotation.x = 0;
     const left = Math.max(1, c.cupsNeeded - c.cupsReceived);
-    c.bubbleMesh.material = this.getBubbleMaterial(
-      `Settled! ${left}x`,
-      '#DCFCE7',
-      '#166534'
-    );
+    c.bubbleMesh.material = this.getBubbleMaterial(`Settled! ${left}x`, '#DCFCE7', '#166534');
     this.emitStaffHud();
     return true;
   }
@@ -626,17 +617,17 @@ export class AISystem {
     return { ...res, productId: taken.productId };
   }
 
-  // ==================== LOCAL PUBLIC VISITORS ACROSS ALL UNLOCKED AREAS ====================
+  // ==================== LOCAL PUBLIC VISITORS (BALANCED FOR SMOOTH 60 FPS) ====================
 
   private updateVenueVisitors(dt: number) {
     this.venueSpawnTimer -= dt;
-    if (this.venueSpawnTimer <= 0 && this.venueVisitors.length < 36) {
-      this.venueSpawnTimer = 1.0;
+    if (this.venueSpawnTimer <= 0 && this.venueVisitors.length < 18) {
+      this.venueSpawnTimer = 1.4;
 
       const unlockedVenues = PUBLIC_VENUES.filter((v) => {
         if (!this.city.entities.get(v.entityId)?.unlocked) return false;
         const countHere = this.venueVisitors.filter((a) => a.entityId === v.entityId).length;
-        return countHere < 4;
+        return countHere < 2;
       });
 
       if (unlockedVenues.length > 0) {
@@ -734,9 +725,9 @@ export class AISystem {
       const colors = [0x3b82f6, 0x0f766e, 0xa855f7, 0xf59e0b, 0x0ea5e9];
       const col = colors[Math.floor(Math.random() * colors.length)];
       const car = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.8, 4.1), this.city.mats.get(`dtcar_${col}`, col));
+      const body = new THREE.Mesh(getSharedBoxGeo(2.1, 0.8, 4.1), this.city.mats.get(`dtcar_${col}`, col));
       body.position.y = 0.6;
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.65, 2.1), this.city.mats.glass);
+      const cabin = new THREE.Mesh(getSharedBoxGeo(1.8, 0.65, 2.1), this.city.mats.glass);
       cabin.position.set(0, 1.25, -0.2);
       const badge = this.city.mats.createSignMesh('G TIE', 1.4, 0.36, '#0F766E', '#FEF08A');
       badge.position.set(0, 1.72, -0.2);
@@ -792,14 +783,13 @@ export class AISystem {
   private createBusMesh(label: string): THREE.Group {
     const busObj = new THREE.Group();
     const mats = this.city.mats;
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.3, 8.2), mats.amberGold);
+    const hull = new THREE.Mesh(getSharedBoxGeo(2.8, 2.3, 8.2), mats.amberGold);
     hull.position.y = 1.5;
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.5, 8.25), mats.pineTeal);
+    const stripe = new THREE.Mesh(getSharedBoxGeo(2.86, 0.5, 8.25), mats.pineTeal);
     stripe.position.y = 1.25;
-    const win = new THREE.Mesh(new THREE.BoxGeometry(2.84, 0.75, 6.8), mats.glass);
+    const win = new THREE.Mesh(getSharedBoxGeo(2.84, 0.75, 6.8), mats.glass);
     win.position.y = 2.0;
 
-    // Front & Both Side "G TIE • GAMERKIE" Bus Banners
     const frontSign = mats.createSignMesh(label, 2.6, 0.65, '#0F766E', '#FEF08A');
     frontSign.position.set(0, 2.48, 4.15);
     const leftSide = mats.createSignMesh('G TIE • GAMERKIE', 6.4, 0.85, '#0F766E', '#FEF08A');
@@ -830,15 +820,15 @@ export class AISystem {
           bus.position.z = stopZ;
           this.downtownBusState = 'boarding';
           this.downtownBusTimer = 3.5;
-          for (let i = 0; i < 4; i++) {
+          for (let i = 0; i < 3; i++) {
             const col = CUSTOMER_SHIRTS[(i + Math.floor(performance.now())) % CUSTOMER_SHIRTS.length];
             const rig = buildDetailedHumanoid(this.city.mats, { archetype: 'customer', shirtColor: col });
-            rig.root.position.set(-8.2, 0, stopZ - 2.0 + i * 1.2);
+            rig.root.position.set(-8.2, 0, stopZ - 1.6 + i * 1.4);
             this.city.scene.add(rig.root);
             this.busCommuters.push({
               rig,
-              target: new THREE.Vector3(-19 + (i % 2) * 2, 0, stopZ - 1.5 + i * 0.9),
-              life: 4.8,
+              target: new THREE.Vector3(-19 + (i % 2) * 2, 0, stopZ - 1.2 + i * 1.0),
+              life: 4.5,
               walkCycle: 0,
             });
           }
@@ -882,14 +872,14 @@ export class AISystem {
           bus.position.x = stopX;
           this.southBusState = 'boarding';
           this.southBusTimer = 3.5;
-          for (let i = 0; i < 4; i++) {
+          for (let i = 0; i < 3; i++) {
             const col = CUSTOMER_SHIRTS[(i + 2) % CUSTOMER_SHIRTS.length];
             const rig = buildDetailedHumanoid(this.city.mats, { archetype: 'customer', shirtColor: col });
-            rig.root.position.set(-2.4 + i * 1.5, 0, 49.4);
+            rig.root.position.set(-2.0 + i * 1.8, 0, 49.4);
             this.city.scene.add(rig.root);
             this.busCommuters.push({
               rig,
-              target: new THREE.Vector3(-3 + i * 2, 0, 43.5),
+              target: new THREE.Vector3(-2.5 + i * 2.2, 0, 43.5),
               life: 4.5,
               walkCycle: 0,
             });
@@ -929,7 +919,7 @@ export class AISystem {
     }
   }
 
-  // ==================== ZONE 1 & 2 CUSTOMERS (HIGHER FOOTFALL!) ====================
+  // ==================== ZONE 1 & 2 CUSTOMERS ====================
 
   private getQueueFor(counter: CounterZone) {
     return this.customers
@@ -962,9 +952,9 @@ export class AISystem {
     const z2Queue = this.getQueueFor('z2');
 
     let targetCounter: CounterZone = 'z1';
-    if (cafeUnlocked && z2Queue.length < 6 && (z1Queue.length >= 4 || Math.random() > 0.45)) {
+    if (cafeUnlocked && z2Queue.length < 5 && (z1Queue.length >= 4 || Math.random() > 0.45)) {
       targetCounter = 'z2';
-    } else if (z1Queue.length >= 7) {
+    } else if (z1Queue.length >= 6) {
       return;
     }
 
@@ -994,18 +984,17 @@ export class AISystem {
       isVip ? '#FEF08A' : '#FFFFFF',
       '#0F172A'
     );
-    const bubbleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 0.54), bubbleMat);
-    bubbleMesh.position.set(0, 2.78, 0);
+    const bubbleMesh = new THREE.Mesh(SHARED_BUBBLE_GEO, bubbleMat);
+    bubbleMesh.position.set(0, 2.74, 0);
     rig.root.add(bubbleMesh);
 
     const activeQueue = targetCounter === 'z1' ? z1Queue : z2Queue;
     const qIdx = activeQueue.length;
     const id = this.nextId++;
 
-    // Settlement fee strictly between $10 and $100
     const settleCost = isVip
-      ? 60 + Math.floor(Math.random() * 41) // $60 - $100 for VIPs
-      : 10 + Math.floor(Math.random() * 46); // $10 - $55 for regular guests
+      ? 60 + Math.floor(Math.random() * 41)
+      : 10 + Math.floor(Math.random() * 46);
 
     const agent: CustomerAgent = {
       id,
@@ -1123,7 +1112,10 @@ export class AISystem {
     }
 
     if (!slot.dirtyAlertMesh) {
-      slot.dirtyAlertMesh = this.createFlatSignMesh('CLEAN ME', 1.3, 0.48, '#FEE2E2', '#B91C1C');
+      slot.dirtyAlertMesh = new THREE.Mesh(
+        SHARED_CLEAN_GEO,
+        this.getBubbleMaterial('CLEAN ME', '#FEE2E2', '#B91C1C')
+      );
       slot.dirtyAlertMesh.position.set(slot.cupPos.x, slot.cupPos.y + 0.95, slot.cupPos.z);
       this.city.scene.add(slot.dirtyAlertMesh);
     } else {
@@ -1175,7 +1167,7 @@ export class AISystem {
     return false;
   }
 
-  // ==================== HIREABLE SHOP AI SERVERS (2X DOUBLE COST) ====================
+  // ==================== HIREABLE SHOP AI SERVERS ====================
 
   public getServerCost() {
     return 360 + this.servers.length * 520;
@@ -1265,13 +1257,10 @@ export class AISystem {
     return true;
   }
 
-  // ==================== PER-BUILDING HIRED STAFF, HR MANAGERS & INDOOR HQ ACCOUNTANTS ====================
-
   public syncAreaWorkers() {
     let spawnedAny = false;
 
     for (const role of AREA_STAFF_ROLES) {
-      // Skip roles managed exclusively by InteractiveBusinessEngine or DefenseWarSystem
       if (role.interactiveBusinessId || role.defenseRole) continue;
       if (!this.city.entities.get(role.entityId)?.unlocked) continue;
       const count = this.hiredAreaStaff[role.id] ?? 0;
@@ -1400,23 +1389,20 @@ export class AISystem {
     return { counter: 'z1', pos: new THREE.Vector3(offsetX, 0, 4.65) };
   }
 
-  // ==================== MAIN AI UPDATE LOOP ====================
-
   public update(dt: number) {
     const step = Math.min(dt, 0.05);
 
-    // Higher Customer Density!
     this.spawnTimer -= step;
     if (this.spawnTimer <= 0) {
       const cafeOpen = Boolean(this.city.entities.get('z2_cafe_shell')?.unlocked);
-      this.spawnTimer = cafeOpen ? 1.6 : 2.3;
-      if (this.customers.length < (cafeOpen ? 22 : 12)) {
+      this.spawnTimer = cafeOpen ? 1.8 : 2.4;
+      if (this.customers.length < (cafeOpen ? 16 : 10)) {
         this.spawnCustomer();
       }
     }
 
     this.areaCheckTimer += step;
-    if (this.areaCheckTimer >= 1.2) {
+    if (this.areaCheckTimer >= 1.5) {
       this.areaCheckTimer = 0;
       this.syncAreaWorkers();
     }
@@ -1486,14 +1472,13 @@ export class AISystem {
           c.rig.root.rotation.y = Math.PI;
         }
       } else if (c.state === 'queuing') {
-        // Count impatience if front customer gets no service!
         if (c.queueIndex === 0 && !c.settledOnce) {
           c.waitTimer += dt;
           if (c.waitTimer >= 18.0 && activeAngryCount < 2) {
             c.state = 'angry_calling';
             c.angryTimer = 22.0;
             c.rig.phoneMesh.visible = true;
-            c.rig.rightArm.rotation.x = -2.35; // Hold phone up to ear!
+            c.rig.rightArm.rotation.x = -2.35;
             c.bubbleMesh.material = this.getBubbleMaterial(
               `CALL! $${c.settleCost}`,
               '#DC2626',
@@ -1929,8 +1914,16 @@ export class AISystem {
     });
 
     this.customerSpawnCount = 0;
-    this.spawnTimer = 0.8;
+    this.spawnTimer = 0.9;
     this.lastHudHash = '';
     this.emitStaffHud();
+  }
+
+  public dispose() {
+    this.bubbleCache.forEach((mat) => {
+      if (mat.map) mat.map.dispose();
+      mat.dispose();
+    });
+    this.bubbleCache.clear();
   }
 }
