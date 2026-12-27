@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { AREA_STAFF_ROLES, ZONE_CAMERAS, ZoneId } from '@/data/cities/city1-brew-city';
 import { INTERACTIVE_BUSINESSES } from '@/data/businesses/four-new-businesses';
-import { CityBuilder, NextGoalInfo, TimeOfDayLabel } from '@/engine/city/CityBuilder';
+import { CityBuilder, NextGoalInfo } from '@/engine/city/CityBuilder';
 import { PlayerController, PlayerHudSnapshot } from '@/engine/player/PlayerController';
 import { AISystem, StaffHudSnapshot } from '@/engine/ai/AISystem';
 import { InteractiveBusinessEngine } from '@/engine/ai/InteractiveBusinessEngine';
@@ -87,7 +87,6 @@ export default function CityViewport() {
 
   const joystickRef = useRef({ x: 0, z: 0 });
   const modeRef = useRef<CameraMode>('play');
-  const dayPhaseRef = useRef<TimeOfDayLabel>('Day');
   const angleRef = useRef<CameraAngleId>('iso');
   const hrAutoOpenedRef = useRef(false);
   const hqAutoOpenedRef = useRef(false);
@@ -119,7 +118,6 @@ export default function CityViewport() {
   const [activeZone, setActiveZone] = useState<ZoneId>(1);
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [dayPhase, setDayPhase] = useState<TimeOfDayLabel>('Day');
 
   const [hqStaffOpen, setHqStaffOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
@@ -381,9 +379,7 @@ export default function CityViewport() {
     }
   }, [anyModalOpen]);
 
-  // First-time "BUY SERVER" Popup:
-  // 1) Opens cleanly at game start when player has 0 servers (so first goal is crystal clear)
-  // 2) Auto-opens once again the moment player earns enough cash to buy their 1st G Tie Server!
+  // First-time "BUY SERVER" Popup
   useEffect(() => {
     if (staff.servers > 0 || offlineVault) return;
 
@@ -426,12 +422,44 @@ export default function CityViewport() {
     const container = mountRef.current;
     if (!container) return;
 
+    // Permanent White-Screen Fix: Safe non-zero viewport sizing + Mobile-optimized WebGL
+    const getSafeSize = () => ({
+      w: Math.max(1, container.clientWidth || window.innerWidth || 360),
+      h: Math.max(1, container.clientHeight || window.innerHeight || 640),
+    });
+
+    const initial = getSafeSize();
+    const isMobile = initial.w < 900;
+
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 620);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const camera = new THREE.PerspectiveCamera(45, initial.w / initial.h, 0.5, 580);
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isMobile,
+      alpha: false,
+      stencil: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+    renderer.setSize(initial.w, initial.h, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
+
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      const sz = getSafeSize();
+      camera.aspect = sz.w / sz.h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(sz.w, sz.h, false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const city = new CityBuilder(scene);
     cityRef.current = city;
@@ -647,7 +675,7 @@ export default function CityViewport() {
       const calls = [...ai.getAngryCalls(), ...biz.getAngryCalls()];
       setAngryCalls(calls);
       setDefenseSnap(defense.getSnapshot());
-    }, 350);
+    }, 380);
 
     const saveTimer = window.setInterval(() => {
       setExpansion({ ...expansionRef.current });
@@ -727,11 +755,17 @@ export default function CityViewport() {
     };
 
     const onResize = () => {
-      if (!container) return;
-      camera.aspect = container.clientWidth / container.clientHeight;
+      const sz = getSafeSize();
+      camera.aspect = sz.w / sz.h;
       camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setSize(sz.w, sz.h, false);
     };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => onResize());
+      resizeObserver.observe(container);
+    }
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -752,7 +786,9 @@ export default function CityViewport() {
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
-      const dt = (now - lastTime) / 1000;
+      if (contextLost) return;
+
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
       let moveX = joystickRef.current.x;
@@ -779,7 +815,7 @@ export default function CityViewport() {
         player.update(dt, moveX, moveZ);
 
         if (goalPanRef.current.active) {
-          goalPanRef.current.timer -= Math.min(dt, 0.05);
+          goalPanRef.current.timer -= dt;
           desiredTargetRef.current.copy(goalPanRef.current.target);
           if (goalPanRef.current.timer <= 0) {
             goalPanRef.current.active = false;
@@ -814,7 +850,7 @@ export default function CityViewport() {
       } else {
         goalPanRef.current.active = false;
         player.update(dt, 0, 0);
-        const pan = 32 * zoomRef.current * Math.min(dt, 0.05);
+        const pan = 32 * zoomRef.current * dt;
         desiredTargetRef.current.x = THREE.MathUtils.clamp(desiredTargetRef.current.x + moveX * pan, -98, 155);
         desiredTargetRef.current.z = THREE.MathUtils.clamp(desiredTargetRef.current.z + moveZ * pan, -175, 104);
       }
@@ -842,12 +878,6 @@ export default function CityViewport() {
       effects.update(dt);
       city.update(dt);
 
-      const currentPhase = city.getTimeOfDay();
-      if (currentPhase !== dayPhaseRef.current) {
-        dayPhaseRef.current = currentPhase;
-        setDayPhase(currentPhase);
-      }
-
       renderer.render(scene, camera);
     };
 
@@ -859,6 +889,9 @@ export default function CityViewport() {
       window.clearInterval(hudPollTimer);
       window.clearInterval(saveTimer);
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
@@ -874,7 +907,9 @@ export default function CityViewport() {
       effects.dispose();
       city.dispose();
       renderer.dispose();
-      container.removeChild(renderer.domElement);
+      if (container.contains(renderer.domElement)) {
+        container.removeChild(renderer.domElement);
+      }
     };
   }, [focusNextGoalCamera, persistGame, syncDefenseEngine, syncStats, updateExpansionState]);
 
@@ -1271,7 +1306,7 @@ export default function CityViewport() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-sky-200 select-none">
-      <div ref={mountRef} className="h-full w-full" />
+      <div ref={mountRef} className="fixed inset-0 h-full w-full" />
 
       {/* Anywhere Screen Drag Movement */}
       <VirtualJoystick inputRef={joystickRef} visible={mode === 'play' && !anyModalOpen} />
@@ -1324,20 +1359,8 @@ export default function CityViewport() {
           </span>
         </div>
 
-        {/* Line 2: Strictly Single-Line Action Tab Bar (NEVER wraps to 2 lines!) */}
+        {/* Line 2: Strictly Single-Line Action Tab Bar (Day/Night button removed!) */}
         <div className="pointer-events-auto flex w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar">
-          <button
-            onClick={() => {
-              const nextPhase = cityRef.current?.cycleTimeOfDay();
-              if (nextPhase) {
-                dayPhaseRef.current = nextPhase;
-                setDayPhase(nextPhase);
-              }
-            }}
-            className="shrink-0 whitespace-nowrap rounded-lg bg-indigo-900/90 px-2 py-1 text-[10px] font-bold text-amber-200 shadow hover:bg-indigo-800"
-          >
-            {dayPhase}
-          </button>
           <button
             onClick={handleToggleFullscreen}
             className="shrink-0 whitespace-nowrap rounded-lg bg-slate-900/90 px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-slate-800"
@@ -1423,7 +1446,7 @@ export default function CityViewport() {
           </button>
         </div>
 
-        {/* Line 3: Compact NEXT BUY Box + Status Line / Quick Claim (Top-Safe, Never Hits Bottom Map) */}
+        {/* Line 3: Compact NEXT BUY Box + Status Line / Quick Claim */}
         <div className="flex items-start justify-between gap-1.5">
           {nextGoal && (
             <button
@@ -1467,7 +1490,6 @@ export default function CityViewport() {
               {banner}
             </div>
 
-            {/* Zero-Overlap Quick Mission Claim Pill right at top-right */}
             {firstReadyMission && !anyModalOpen && (
               <button
                 onClick={() => handleClaimMission(firstReadyMission)}
@@ -1575,7 +1597,7 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* ZERO-OVERLAP Live Pad Investment Tracker (Positioned safely ABOVE Mobile Map & Scooter!) */}
+      {/* ZERO-OVERLAP Live Pad Investment Tracker */}
       {mode === 'play' && !anyModalOpen && hud.activePad && (
         <div className="pointer-events-none fixed bottom-[112px] sm:bottom-3 left-1/2 z-20 w-[250px] sm:w-72 -translate-x-1/2 rounded-2xl border border-emerald-400/60 bg-slate-900/95 p-2.5 text-white shadow-2xl backdrop-blur">
           <div className="flex items-center justify-between text-[11px] font-extrabold">
@@ -1595,7 +1617,7 @@ export default function CityViewport() {
         </div>
       )}
 
-      {/* ZERO-OVERLAP On-Site Quick Staff Hire Card (Positioned safely ABOVE Mobile Map & Scooter!) */}
+      {/* ZERO-OVERLAP On-Site Quick Staff Hire Card */}
       {mode === 'play' && !anyModalOpen && !hud.activePad && hud.nearbySite && nearbyHasUnmaxed && (
         <div className="fixed bottom-[112px] sm:bottom-3 left-1/2 z-20 w-[264px] sm:w-72 -translate-x-1/2 rounded-2xl border border-teal-400/70 bg-slate-900/95 p-2.5 text-white shadow-2xl backdrop-blur">
           <div className="mb-1 flex items-center justify-between">
