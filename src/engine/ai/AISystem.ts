@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { AREA_STAFF_ROLES, CITY_PALETTE } from '@/data/cities/city1-brew-city';
 import { CityBuilder } from '@/engine/city/CityBuilder';
+import { buildDetailedHumanoid, HumanoidRig } from '@/engine/city/HumanoidBuilder';
+import { AngryCustomerCall } from '@/engine/save/EmpireExpansionStore';
 
 export type CounterZone = 'z1' | 'z2';
 export type CounterProductId = 'hot_tea' | 'iced_tea' | 'pastry';
@@ -9,7 +11,7 @@ export type ServerRole = 'cashier_z1' | 'tea_runner' | 'food_runner' | 'cashier_
 export interface MiniMapActor {
   x: number;
   z: number;
-  kind: 'customer' | 'vip' | 'server' | 'cleaner' | 'public';
+  kind: 'customer' | 'vip' | 'server' | 'cleaner' | 'public' | 'police' | 'guard' | 'soldier' | 'thief' | 'boss';
 }
 
 interface CounterStockItem {
@@ -30,13 +32,12 @@ interface TableSlot {
   dirtyAlertMesh?: THREE.Mesh;
 }
 
-type CustomerState = 'to_queue' | 'queuing' | 'to_table' | 'drinking' | 'leaving';
+type CustomerState = 'to_queue' | 'queuing' | 'angry_calling' | 'to_table' | 'drinking' | 'leaving';
 
 interface CustomerAgent {
   id: number;
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  callId: string;
+  rig: HumanoidRig;
   heldItem: THREE.Group;
   bubbleMesh: THREE.Mesh;
   state: CustomerState;
@@ -48,6 +49,10 @@ interface CustomerAgent {
   targetPos: THREE.Vector3;
   assignedTable: TableSlot | null;
   drinkTimer: number;
+  waitTimer: number;
+  angryTimer: number;
+  settleCost: number;
+  settledOnce: boolean;
   walkCycle: number;
   speed: number;
 }
@@ -65,9 +70,7 @@ interface ServerStaffAgent {
   id: number;
   role: ServerRole;
   assignedCounter: CounterZone;
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   stackAnchor: THREE.Group;
   carried: Array<{ productId: CounterProductId; price: number; mesh: THREE.Group }>;
   state: ServerState;
@@ -84,9 +87,7 @@ interface ServerStaffAgent {
 
 interface AreaWorkerAgent {
   key: string;
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   carriedProp: THREE.Group;
   pointA: THREE.Vector3;
   pointB: THREE.Vector3;
@@ -100,9 +101,7 @@ interface AreaWorkerAgent {
 
 interface VenueVisitorAgent {
   entityId: string;
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   heldCup: THREE.Group;
   entryPos: THREE.Vector3;
   spotPos: THREE.Vector3;
@@ -113,9 +112,7 @@ interface VenueVisitorAgent {
 }
 
 interface StreetPedestrian {
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   z: number;
   dir: 1 | -1;
   minX: number;
@@ -133,9 +130,7 @@ interface DriveThruCarAgent {
 }
 
 interface BusCommuter {
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   target: THREE.Vector3;
   life: number;
   walkCycle: number;
@@ -145,9 +140,7 @@ type CleanerState = 'idle' | 'to_table' | 'to_bin';
 
 interface CleanerStaffAgent {
   id: number;
-  root: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: HumanoidRig;
   heldTrash: THREE.Group;
   state: CleanerState;
   targetTable: TableSlot | null;
@@ -183,13 +176,11 @@ export interface AICallbacks {
   onBanner: (text: string) => void;
   onCupServed?: () => void;
   onTableCleaned?: () => void;
+  onAngryTimeout?: (penalty: number, locationLabel: string) => void;
 }
 
-// Strict Customer & Public Palette: ZERO White and ZERO Red (reserved exclusively for AI Staff)
+// Strict Customer & Public Palette: ZERO White and ZERO Red (reserved for G Tie Staff)
 const CUSTOMER_SHIRTS = [0x2563eb, 0x9333ea, 0x0d9488, 0xea580c, 0x16a34a, 0x0284c7, 0xd97706];
-const SERVER_WHITE_SHIRT = 0xffffff;
-const SERVER_RED_CAP = 0xdc2626;
-const MANAGER_GOLD_CAP = 0xf59e0b;
 
 const TRASH_BIN_POS = new THREE.Vector3(-7.0, 0, 2.0);
 const Z1_QUEUE_ANCHOR = new THREE.Vector3(0, 0, 7.6);
@@ -206,7 +197,6 @@ const DRIVE_THRU_WAYPOINTS = [
   new THREE.Vector3(-24, 0.1, 12),
 ];
 
-// Exact indoor desk positions inside Brew Headquarters (z3_hq_office at [-38.5, 0, -12])
 const HQ_INDOOR_DESKS: Array<[number, number]> = [
   [-42.5, -14.25],
   [-39.0, -14.25],
@@ -214,7 +204,6 @@ const HQ_INDOOR_DESKS: Array<[number, number]> = [
   [-39.0, -9.65],
 ];
 
-// Every unlocked public venue automatically draws local walking customers!
 interface PublicVenueSpec {
   entityId: string;
   entry: [number, number];
@@ -249,10 +238,10 @@ const ROLE_LABELS: Record<ServerRole, string> = {
   cashier_z2: 'Cafe Cashier / Flex Runner',
 };
 const ROLE_TAG: Record<ServerRole, string> = {
-  cashier_z1: 'CASHIER',
-  tea_runner: 'TEA STAFF',
-  food_runner: 'FOOD STAFF',
-  cashier_z2: 'CAFE STAFF',
+  cashier_z1: 'G TIE CASHIER',
+  tea_runner: 'G TIE RUNNER',
+  food_runner: 'G TIE FOOD',
+  cashier_z2: 'G TIE CAFE',
 };
 
 const PRODUCT_PRICES: Record<CounterProductId, number> = {
@@ -294,7 +283,7 @@ export class AISystem {
   private southBusTimer = 4;
 
   private dtSpawnTimer = 3.0;
-  private venueSpawnTimer = 1.4;
+  private venueSpawnTimer = 1.0;
   private maxStackPerProduct = 6;
   private hiredAreaStaff: Record<string, number> = {};
 
@@ -305,7 +294,7 @@ export class AISystem {
 
   private nextId = 1;
   private customerSpawnCount = 0;
-  private spawnTimer = 1.0;
+  private spawnTimer = 0.8;
   private areaCheckTimer = 0;
   private cleanProgress = 0;
   private lastHudHash = '';
@@ -334,7 +323,7 @@ export class AISystem {
       {
         id: 't_z1_1',
         entityId: 'z1_table_1',
-        seatPos: new THREE.Vector3(-7.5, 0, 7.2),
+        seatPos: new THREE.Vector3(-7.5, 0, 7.3),
         cupPos: new THREE.Vector3(-7.5, 1.2, 6.0),
         occupiedBy: null,
         dirty: false,
@@ -343,7 +332,7 @@ export class AISystem {
       {
         id: 't_z1_2',
         entityId: 'z1_table_2',
-        seatPos: new THREE.Vector3(7.5, 0, 7.2),
+        seatPos: new THREE.Vector3(7.5, 0, 7.3),
         cupPos: new THREE.Vector3(7.5, 1.2, 6.0),
         occupiedBy: null,
         dirty: false,
@@ -355,7 +344,7 @@ export class AISystem {
       this.tableSlots.push({
         id: `t_z2_a_${idx}`,
         entityId: 'z2_dining_1',
-        seatPos: new THREE.Vector3(tx, 0, -14.6),
+        seatPos: new THREE.Vector3(tx, 0, -14.5),
         cupPos: new THREE.Vector3(tx, 1.15, -16.0),
         occupiedBy: null,
         dirty: false,
@@ -367,7 +356,7 @@ export class AISystem {
       this.tableSlots.push({
         id: `t_z2_b_${idx}`,
         entityId: 'z2_dining_2',
-        seatPos: new THREE.Vector3(tx, 0, -22.6),
+        seatPos: new THREE.Vector3(tx, 0, -22.5),
         cupPos: new THREE.Vector3(tx, 1.15, -24.0),
         occupiedBy: null,
         dirty: false,
@@ -376,27 +365,30 @@ export class AISystem {
     });
   }
 
-  // Local sidewalk pedestrians walking along Brew Street & Southside Plaza
   private initStreetPedestrians() {
     const specs: Array<{ x: number; z: number; dir: 1 | -1; minX: number; maxX: number }> = [
-      { x: -32, z: 9.6, dir: 1, minX: -58, maxX: 58 },
-      { x: 24, z: 9.6, dir: -1, minX: -58, maxX: 58 },
-      { x: -18, z: 20.6, dir: 1, minX: -58, maxX: 58 },
-      { x: 34, z: 20.6, dir: -1, minX: -58, maxX: 58 },
-      { x: -26, z: 49.4, dir: 1, minX: -54, maxX: 54 },
-      { x: 20, z: 49.4, dir: -1, minX: -54, maxX: 54 },
+      { x: -38, z: 9.6, dir: 1, minX: -68, maxX: 68 },
+      { x: 18, z: 9.6, dir: -1, minX: -68, maxX: 68 },
+      { x: -50, z: 20.6, dir: 1, minX: -72, maxX: 72 },
+      { x: 28, z: 20.6, dir: -1, minX: -72, maxX: 72 },
+      { x: -24, z: 49.4, dir: 1, minX: -68, maxX: 68 },
+      { x: 24, z: 49.4, dir: -1, minX: -68, maxX: 68 },
+      { x: -34, z: 86.5, dir: 1, minX: -60, maxX: 60 },
+      { x: 34, z: 86.5, dir: -1, minX: -60, maxX: 60 },
     ];
 
     specs.forEach((sp, idx) => {
       const col = CUSTOMER_SHIRTS[idx % CUSTOMER_SHIRTS.length];
-      const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(col);
-      root.position.set(sp.x, 0, sp.z);
-      root.rotation.y = sp.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      this.city.scene.add(root);
+      const rig = buildDetailedHumanoid(this.city.mats, {
+        archetype: 'customer',
+        shirtColor: col,
+        skinIndex: idx,
+      });
+      rig.root.position.set(sp.x, 0, sp.z);
+      rig.root.rotation.y = sp.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      this.city.scene.add(rig.root);
       this.streetPeds.push({
-        root,
-        leftLeg,
-        rightLeg,
+        rig,
         z: sp.z,
         dir: sp.dir,
         minX: sp.minX,
@@ -424,7 +416,7 @@ export class AISystem {
       ctx.stroke();
 
       ctx.fillStyle = fg;
-      ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 25px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 128, 45);
@@ -439,6 +431,20 @@ export class AISystem {
   private createFlatSignMesh(text: string, w: number, h: number, bg: string, fg: string): THREE.Mesh {
     const mat = this.getBubbleMaterial(text, bg, fg);
     return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  }
+
+  private buildStaffRig(tagText: string, archetype: 'worker' | 'manager' | 'cleaner'): HumanoidRig {
+    const rig = buildDetailedHumanoid(this.city.mats, { archetype });
+    const tag = this.createFlatSignMesh(
+      tagText,
+      1.75,
+      0.44,
+      archetype === 'manager' ? '#F59E0B' : '#DC2626',
+      archetype === 'manager' ? '#0F172A' : '#FFFFFF'
+    );
+    tag.position.set(0, 2.75, 0);
+    rig.root.add(tag);
+    return rig;
   }
 
   public createProductProp(productId: CounterProductId): THREE.Group {
@@ -468,14 +474,14 @@ export class AISystem {
       drink.position.y = 0.13;
       const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 10), mats.white);
       lid.position.y = 0.33;
-      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 6), mats.brewGreen);
+      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 6), mats.pineTeal);
       straw.position.set(0.04, 0.39, 0);
       straw.rotation.z = -0.15;
       g.add(body, drink, lid, straw);
     } else {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.3, 10), mats.warmCream);
       body.position.y = 0.15;
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.135, 0.11, 10), mats.brewGreen);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.135, 0.11, 10), mats.pineTeal);
       sleeve.position.y = 0.14;
       const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.17, 0.05, 10), mats.white);
       lid.position.y = 0.31;
@@ -507,6 +513,42 @@ export class AISystem {
     body.position.y = 0.14;
     g.add(body);
     return g;
+  }
+
+  // ==================== ANGRY CUSTOMER PHONE CALL & $10-$100 SETTLEMENT ====================
+
+  public getAngryCalls(): AngryCustomerCall[] {
+    return this.customers
+      .filter((c) => c.state === 'angry_calling')
+      .map((c) => ({
+        id: c.callId,
+        source: 'cafe' as const,
+        locationLabel: c.counter === 'z2' ? 'G Tie Corner Cafe' : 'G Tie Tea Cart',
+        settleCost: c.settleCost,
+        secondsLeft: Math.max(0, Math.ceil(c.angryTimer)),
+        x: c.rig.root.position.x,
+        z: c.rig.root.position.z,
+      }));
+  }
+
+  public settleAngryCall(callId: string): boolean {
+    const c = this.customers.find((x) => x.callId === callId && x.state === 'angry_calling');
+    if (!c) return false;
+
+    c.state = 'queuing';
+    c.waitTimer = 0;
+    c.angryTimer = 0;
+    c.settledOnce = true;
+    c.rig.phoneMesh.visible = false;
+    c.rig.rightArm.rotation.x = 0;
+    const left = Math.max(1, c.cupsNeeded - c.cupsReceived);
+    c.bubbleMesh.material = this.getBubbleMaterial(
+      `Settled! ${left}x`,
+      '#DCFCE7',
+      '#166534'
+    );
+    this.emitStaffHud();
+    return true;
   }
 
   // ==================== VERTICAL STACKED COUNTER LANES ====================
@@ -572,7 +614,7 @@ export class AISystem {
   ): { targetPos: THREE.Vector3; cashPos: THREE.Vector3; payout: number; isVip: boolean; productId: CounterProductId } | null {
     if (this.getCounterStockCount(counter) === 0) return null;
     const front = this.customers.find(
-      (c) => c.counter === counter && c.state === 'queuing' && c.queueIndex === 0
+      (c) => c.counter === counter && (c.state === 'queuing' || c.state === 'angry_calling') && c.queueIndex === 0
     );
     if (!front) return null;
 
@@ -584,123 +626,23 @@ export class AISystem {
     return { ...res, productId: taken.productId };
   }
 
-  // ==================== HUMANOID BUILDERS ====================
-
-  private buildServerUniformHumanoid(tagText: string, isManager = false) {
-    const mats = this.city.mats;
-    const root = new THREE.Group();
-    const skinMat = mats.get('aiSkin', 0xfdba74);
-    const whiteMat = mats.get('serverWhiteShirt', SERVER_WHITE_SHIRT);
-    const capColor = isManager ? MANAGER_GOLD_CAP : SERVER_RED_CAP;
-    const capMat = mats.get(`uniformCap_${capColor}`, capColor);
-    const trimMat = mats.get('serverRedCap', SERVER_RED_CAP);
-
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 12), mats.shadowBlob);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.16;
-    root.add(shadow);
-
-    const legGeo = new THREE.BoxGeometry(0.22, 0.6, 0.22);
-    const leftLeg = new THREE.Mesh(legGeo, mats.darkRoof);
-    leftLeg.position.set(-0.15, 0.45, 0);
-    const rightLeg = new THREE.Mesh(legGeo, mats.darkRoof);
-    rightLeg.position.set(0.15, 0.45, 0);
-    root.add(leftLeg, rightLeg);
-
-    // Crisp White Uniform Shirt + Red Tie/Trim + Red Cap (Gold Cap for HR Managers / HQ Finance)
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.8, 0.4), whiteMat);
-    torso.position.y = 1.1;
-    const redTie = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.46, 0.06), trimMat);
-    redTie.position.set(0, 1.12, 0.21);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), skinMat);
-    head.position.y = 1.8;
-
-    const capTop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.18, 0.56), capMat);
-    capTop.position.y = 2.1;
-    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.07, 0.26), capMat);
-    capBrim.position.set(0, 2.02, 0.34);
-
-    root.add(torso, redTie, head, capTop, capBrim);
-
-    const tag = this.createFlatSignMesh(
-      tagText,
-      1.65,
-      0.44,
-      isManager ? '#F59E0B' : '#DC2626',
-      isManager ? '#0F172A' : '#FFFFFF'
-    );
-    tag.position.set(0, 2.75, 0);
-    root.add(tag);
-
-    return { root, leftLeg, rightLeg };
-  }
-
-  private buildLowPolyHumanoid(
-    shirtColor: number,
-    hatColor?: number,
-    isVip = false,
-    badge?: { text: string; bg: string; fg: string }
-  ) {
-    const mats = this.city.mats;
-    const root = new THREE.Group();
-    const skinMat = mats.get('aiSkin', 0xfdba74);
-    const shirtMat = mats.get(`shirt_${shirtColor}`, shirtColor);
-
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 12), mats.shadowBlob);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.16;
-    root.add(shadow);
-
-    const legGeo = new THREE.BoxGeometry(0.22, 0.6, 0.22);
-    const leftLeg = new THREE.Mesh(legGeo, mats.darkRoof);
-    leftLeg.position.set(-0.15, 0.45, 0);
-    const rightLeg = new THREE.Mesh(legGeo, mats.darkRoof);
-    rightLeg.position.set(0.15, 0.45, 0);
-    root.add(leftLeg, rightLeg);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.78, 0.38), shirtMat);
-    torso.position.y = 1.1;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), skinMat);
-    head.position.y = 1.8;
-    root.add(torso, head);
-
-    if (isVip) {
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.2, 0.22, 6), mats.goldBright);
-      crown.position.y = 2.18;
-      root.add(crown);
-    } else if (hatColor !== undefined) {
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.54), mats.get(`hat_${hatColor}`, hatColor));
-      cap.position.y = 2.08;
-      root.add(cap);
-    }
-
-    if (badge) {
-      const tag = this.createFlatSignMesh(badge.text, 1.5, 0.46, badge.bg, badge.fg);
-      tag.position.set(0, 2.75, 0);
-      root.add(tag);
-    }
-
-    return { root, leftLeg, rightLeg };
-  }
-
   // ==================== LOCAL PUBLIC VISITORS ACROSS ALL UNLOCKED AREAS ====================
 
   private updateVenueVisitors(dt: number) {
     this.venueSpawnTimer -= dt;
-    if (this.venueSpawnTimer <= 0 && this.venueVisitors.length < 28) {
-      this.venueSpawnTimer = 1.35;
+    if (this.venueSpawnTimer <= 0 && this.venueVisitors.length < 36) {
+      this.venueSpawnTimer = 1.0;
 
-      // Pick a random unlocked public venue that currently has fewer than 3 visitors
       const unlockedVenues = PUBLIC_VENUES.filter((v) => {
         if (!this.city.entities.get(v.entityId)?.unlocked) return false;
         const countHere = this.venueVisitors.filter((a) => a.entityId === v.entityId).length;
-        return countHere < 3;
+        return countHere < 4;
       });
 
       if (unlockedVenues.length > 0) {
         const chosen = unlockedVenues[Math.floor(Math.random() * unlockedVenues.length)];
         const shirt = CUSTOMER_SHIRTS[Math.floor(Math.random() * CUSTOMER_SHIRTS.length)];
-        const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(shirt);
+        const rig = buildDetailedHumanoid(this.city.mats, { archetype: 'customer', shirtColor: shirt });
 
         const entryPos = new THREE.Vector3(
           chosen.entry[0] + (Math.random() - 0.5) * 3.0,
@@ -713,28 +655,26 @@ export class AISystem {
           chosen.spot[1] + (Math.random() - 0.5) * Math.min(4, chosen.spread * 0.6)
         );
 
-        root.position.copy(entryPos);
+        rig.root.position.copy(entryPos);
 
         const prodPick: CounterProductId =
           Math.random() > 0.65 ? 'pastry' : Math.random() > 0.45 ? 'iced_tea' : 'hot_tea';
         const heldCup = this.createProductProp(prodPick);
         heldCup.position.set(0.32, 1.08, 0.35);
         heldCup.visible = false;
-        root.add(heldCup);
+        rig.root.add(heldCup);
 
-        this.city.scene.add(root);
+        this.city.scene.add(rig.root);
         this.venueVisitors.push({
           entityId: chosen.entityId,
-          root,
-          leftLeg,
-          rightLeg,
+          rig,
           heldCup,
           entryPos,
           spotPos,
           phase: 'entering',
           stayTimer: 4.5 + Math.random() * 4.0,
           walkCycle: 0,
-          speed: 2.6 + Math.random() * 0.7,
+          speed: 2.7 + Math.random() * 0.7,
         });
       }
     }
@@ -742,7 +682,7 @@ export class AISystem {
     for (let i = this.venueVisitors.length - 1; i >= 0; i--) {
       const v = this.venueVisitors[i];
       if (v.phase === 'entering') {
-        const res = this.moveToward(v.root, v.leftLeg, v.rightLeg, v.spotPos, v.speed, dt, v.walkCycle);
+        const res = this.moveToward(v.rig, v.spotPos, v.speed, dt, v.walkCycle);
         v.walkCycle = res.walkCycle;
         if (res.arrived) {
           v.phase = 'visiting';
@@ -754,10 +694,10 @@ export class AISystem {
           v.phase = 'exiting';
         }
       } else {
-        const res = this.moveToward(v.root, v.leftLeg, v.rightLeg, v.entryPos, v.speed, dt, v.walkCycle);
+        const res = this.moveToward(v.rig, v.entryPos, v.speed, dt, v.walkCycle);
         v.walkCycle = res.walkCycle;
         if (res.arrived) {
-          this.city.scene.remove(v.root);
+          this.city.scene.remove(v.rig.root);
           this.venueVisitors.splice(i, 1);
         }
       }
@@ -766,37 +706,41 @@ export class AISystem {
 
   private updateStreetPedestrians(dt: number) {
     for (const p of this.streetPeds) {
-      p.root.position.x += p.dir * p.speed * dt;
-      if (p.root.position.x > p.maxX) {
+      p.rig.root.position.x += p.dir * p.speed * dt;
+      if (p.rig.root.position.x > p.maxX) {
         p.dir = -1;
-        p.root.rotation.y = -Math.PI / 2;
-      } else if (p.root.position.x < p.minX) {
+        p.rig.root.rotation.y = -Math.PI / 2;
+      } else if (p.rig.root.position.x < p.minX) {
         p.dir = 1;
-        p.root.rotation.y = Math.PI / 2;
+        p.rig.root.rotation.y = Math.PI / 2;
       }
       p.walkCycle += dt * p.speed * 2.1;
       const swing = Math.sin(p.walkCycle) * 0.52;
-      p.leftLeg.rotation.x = swing;
-      p.rightLeg.rotation.x = -swing;
+      p.rig.leftLeg.rotation.x = swing;
+      p.rig.rightLeg.rotation.x = -swing;
+      p.rig.leftArm.rotation.x = -swing * 0.6;
+      p.rig.rightArm.rotation.x = swing * 0.6;
     }
   }
 
-  // ==================== INTERACTIVE DRIVE-THRU CARS & DUAL CITY BUSES ====================
+  // ==================== INTERACTIVE DRIVE-THRU CARS & G TIE • GAMERKIE BUSES ====================
 
   private updateDriveThruCars(dt: number) {
     if (!this.city.entities.get('z3_drivethru_window')?.unlocked) return;
 
     this.dtSpawnTimer -= dt;
     if (this.dtSpawnTimer <= 0 && this.driveThruCars.length < 3) {
-      this.dtSpawnTimer = 6.2;
-      const colors = [0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b, 0x0ea5e9];
+      this.dtSpawnTimer = 5.6;
+      const colors = [0x3b82f6, 0x0f766e, 0xa855f7, 0xf59e0b, 0x0ea5e9];
       const col = colors[Math.floor(Math.random() * colors.length)];
       const car = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.8, 4.1), this.city.mats.get(`dtcar_${col}`, col));
       body.position.y = 0.6;
       const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.65, 2.1), this.city.mats.glass);
       cabin.position.set(0, 1.25, -0.2);
-      car.add(body, cabin);
+      const badge = this.city.mats.createSignMesh('G TIE', 1.4, 0.36, '#0F766E', '#FEF08A');
+      badge.position.set(0, 1.72, -0.2);
+      car.add(body, cabin, badge);
       car.position.copy(DRIVE_THRU_WAYPOINTS[0]);
       this.city.scene.add(car);
 
@@ -823,7 +767,6 @@ export class AISystem {
           const staffBoost = 1 + staffCount * 0.45;
           if (car.waitTimer >= 2.2 / staffBoost) {
             car.served = true;
-            // Realistic balanced Drive-Thru combo payout
             this.callbacks.onSpawnCash(Z3_CASH_DROP, staffCount > 0 ? 28 : 14);
             this.callbacks.onCupServed?.();
             car.waypointIndex++;
@@ -851,21 +794,29 @@ export class AISystem {
     const mats = this.city.mats;
     const hull = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.3, 8.2), mats.amberGold);
     hull.position.y = 1.5;
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.45, 8.25), mats.brewGreen);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.5, 8.25), mats.pineTeal);
     stripe.position.y = 1.25;
     const win = new THREE.Mesh(new THREE.BoxGeometry(2.84, 0.75, 6.8), mats.glass);
     win.position.y = 2.0;
-    const sign = this.createFlatSignMesh(label, 2.4, 0.6, '#0F172A', '#FEF08A');
-    sign.position.set(0, 2.45, 4.15);
-    busObj.add(hull, stripe, win, sign);
+
+    // Front & Both Side "G TIE • GAMERKIE" Bus Banners
+    const frontSign = mats.createSignMesh(label, 2.6, 0.65, '#0F766E', '#FEF08A');
+    frontSign.position.set(0, 2.48, 4.15);
+    const leftSide = mats.createSignMesh('G TIE • GAMERKIE', 6.4, 0.85, '#0F766E', '#FEF08A');
+    leftSide.position.set(-1.46, 1.32, 0);
+    leftSide.rotation.y = -Math.PI / 2;
+    const rightSide = mats.createSignMesh('G TIE • GAMERKIE', 6.4, 0.85, '#0F766E', '#FEF08A');
+    rightSide.position.set(1.46, 1.32, 0);
+    rightSide.rotation.y = Math.PI / 2;
+
+    busObj.add(hull, stripe, win, frontSign, leftSide, rightSide);
     return busObj;
   }
 
   private updateCityBuses(dt: number) {
-    // 1. Downtown Metro/Bus Stand (Zone 5)
     if (this.city.entities.get('z5_metro_kiosk')?.unlocked) {
       if (!this.downtownBus) {
-        this.downtownBus = this.createBusMesh('CITY BUS');
+        this.downtownBus = this.createBusMesh('G TIE BUS');
         this.downtownBus.position.set(-5.5, 0.1, -118);
         this.city.scene.add(this.downtownBus);
         this.downtownBusState = 'approaching';
@@ -881,13 +832,11 @@ export class AISystem {
           this.downtownBusTimer = 3.5;
           for (let i = 0; i < 4; i++) {
             const col = CUSTOMER_SHIRTS[(i + Math.floor(performance.now())) % CUSTOMER_SHIRTS.length];
-            const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(col);
-            root.position.set(-8.2, 0, stopZ - 2.0 + i * 1.2);
-            this.city.scene.add(root);
+            const rig = buildDetailedHumanoid(this.city.mats, { archetype: 'customer', shirtColor: col });
+            rig.root.position.set(-8.2, 0, stopZ - 2.0 + i * 1.2);
+            this.city.scene.add(rig.root);
             this.busCommuters.push({
-              root,
-              leftLeg,
-              rightLeg,
+              rig,
               target: new THREE.Vector3(-19 + (i % 2) * 2, 0, stopZ - 1.5 + i * 0.9),
               life: 4.8,
               walkCycle: 0,
@@ -916,10 +865,9 @@ export class AISystem {
       }
     }
 
-    // 2. Frontside South Market Bus Hub (Zone 3)
     if (this.city.entities.get('z3_south_bus_hub')?.unlocked) {
       if (!this.southBus) {
-        this.southBus = this.createBusMesh('MARKET BUS');
+        this.southBus = this.createBusMesh('G TIE BUS');
         this.southBus.rotation.y = Math.PI / 2;
         this.southBus.position.set(-68, 0.1, 52.2);
         this.city.scene.add(this.southBus);
@@ -936,13 +884,11 @@ export class AISystem {
           this.southBusTimer = 3.5;
           for (let i = 0; i < 4; i++) {
             const col = CUSTOMER_SHIRTS[(i + 2) % CUSTOMER_SHIRTS.length];
-            const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(col);
-            root.position.set(-2.4 + i * 1.5, 0, 49.4);
-            this.city.scene.add(root);
+            const rig = buildDetailedHumanoid(this.city.mats, { archetype: 'customer', shirtColor: col });
+            rig.root.position.set(-2.4 + i * 1.5, 0, 49.4);
+            this.city.scene.add(rig.root);
             this.busCommuters.push({
-              root,
-              leftLeg,
-              rightLeg,
+              rig,
               target: new THREE.Vector3(-3 + i * 2, 0, 43.5),
               life: 4.5,
               walkCycle: 0,
@@ -974,28 +920,40 @@ export class AISystem {
     for (let i = this.busCommuters.length - 1; i >= 0; i--) {
       const c = this.busCommuters[i];
       c.life -= dt;
-      const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.target, 3.2, dt, c.walkCycle);
+      const res = this.moveToward(c.rig, c.target, 3.2, dt, c.walkCycle);
       c.walkCycle = res.walkCycle;
       if (c.life <= 0) {
-        this.city.scene.remove(c.root);
+        this.city.scene.remove(c.rig.root);
         this.busCommuters.splice(i, 1);
       }
     }
   }
 
-  // ==================== ZONE 1 & 2 CUSTOMERS ====================
+  // ==================== ZONE 1 & 2 CUSTOMERS (HIGHER FOOTFALL!) ====================
 
   private getQueueFor(counter: CounterZone) {
     return this.customers
-      .filter((c) => c.counter === counter && (c.state === 'to_queue' || c.state === 'queuing'))
+      .filter(
+        (c) =>
+          c.counter === counter &&
+          (c.state === 'to_queue' || c.state === 'queuing' || c.state === 'angry_calling')
+      )
       .sort((a, b) => a.queueIndex - b.queueIndex);
   }
 
   private getQueueSlotPos(counter: CounterZone, index: number): THREE.Vector3 {
     if (counter === 'z1') {
-      return new THREE.Vector3(Z1_QUEUE_ANCHOR.x + index * 1.15, 0, Z1_QUEUE_ANCHOR.z + (index > 2 ? 0.8 : 0));
+      return new THREE.Vector3(
+        Z1_QUEUE_ANCHOR.x + (index % 4) * 1.15,
+        0,
+        Z1_QUEUE_ANCHOR.z + Math.floor(index / 4) * 1.05
+      );
     }
-    return new THREE.Vector3(Z2_QUEUE_ANCHOR.x + index * 1.1, 0, Z2_QUEUE_ANCHOR.z);
+    return new THREE.Vector3(
+      Z2_QUEUE_ANCHOR.x + (index % 4) * 1.1,
+      0,
+      Z2_QUEUE_ANCHOR.z + Math.floor(index / 4) * 1.0
+    );
   }
 
   private spawnCustomer() {
@@ -1004,9 +962,9 @@ export class AISystem {
     const z2Queue = this.getQueueFor('z2');
 
     let targetCounter: CounterZone = 'z1';
-    if (cafeUnlocked && z2Queue.length < 4 && (z1Queue.length >= 3 || Math.random() > 0.45)) {
+    if (cafeUnlocked && z2Queue.length < 6 && (z1Queue.length >= 4 || Math.random() > 0.45)) {
       targetCounter = 'z2';
-    } else if (z1Queue.length >= 5) {
+    } else if (z1Queue.length >= 7) {
       return;
     }
 
@@ -1015,34 +973,44 @@ export class AISystem {
     const shirtColor = isVip
       ? CITY_PALETTE.amberGold
       : CUSTOMER_SHIRTS[this.customerSpawnCount % CUSTOMER_SHIRTS.length];
-    const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(shirtColor, undefined, isVip);
+    const rig = buildDetailedHumanoid(this.city.mats, {
+      archetype: 'customer',
+      shirtColor,
+      isVip,
+      skinIndex: this.customerSpawnCount,
+    });
 
     const fromLeft = Math.random() > 0.5;
-    root.position.set(fromLeft ? -16 : 16, 0, 9.0);
+    rig.root.position.set(fromLeft ? -16 : 16, 0, 9.0);
 
     const heldItem = this.createProductProp('hot_tea');
     heldItem.position.set(0.32, 1.08, 0.35);
     heldItem.visible = false;
-    root.add(heldItem);
+    rig.root.add(heldItem);
 
-    const cupsNeeded = isVip ? 2 : Math.random() > 0.68 ? 2 : 1;
+    const cupsNeeded = isVip ? 2 : Math.random() > 0.62 ? 2 : 1;
     const bubbleMat = this.getBubbleMaterial(
       isVip ? `VIP ${cupsNeeded}x` : `${cupsNeeded}x Order`,
       isVip ? '#FEF08A' : '#FFFFFF',
       '#0F172A'
     );
-    const bubbleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 0.54), bubbleMat);
-    bubbleMesh.position.set(0, 2.75, 0);
-    root.add(bubbleMesh);
+    const bubbleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 0.54), bubbleMat);
+    bubbleMesh.position.set(0, 2.78, 0);
+    rig.root.add(bubbleMesh);
 
     const activeQueue = targetCounter === 'z1' ? z1Queue : z2Queue;
     const qIdx = activeQueue.length;
+    const id = this.nextId++;
+
+    // Settlement fee strictly between $10 and $100
+    const settleCost = isVip
+      ? 60 + Math.floor(Math.random() * 41) // $60 - $100 for VIPs
+      : 10 + Math.floor(Math.random() * 46); // $10 - $55 for regular guests
 
     const agent: CustomerAgent = {
-      id: this.nextId++,
-      root,
-      leftLeg,
-      rightLeg,
+      id,
+      callId: `cafe_call_${id}`,
+      rig,
       heldItem,
       bubbleMesh,
       state: 'to_queue',
@@ -1054,11 +1022,15 @@ export class AISystem {
       targetPos: this.getQueueSlotPos(targetCounter, qIdx),
       assignedTable: null,
       drinkTimer: 0,
+      waitTimer: 0,
+      angryTimer: 0,
+      settleCost,
+      settledOnce: false,
       walkCycle: 0,
-      speed: isVip ? 3.9 : 3.0 + Math.random() * 0.65,
+      speed: isVip ? 4.0 : 3.1 + Math.random() * 0.65,
     };
 
-    this.city.scene.add(root);
+    this.city.scene.add(rig.root);
     this.customers.push(agent);
 
     if (isVip) {
@@ -1072,7 +1044,7 @@ export class AISystem {
     queue.forEach((c, idx) => {
       c.queueIndex = idx;
       c.targetPos.copy(this.getQueueSlotPos(counter, idx));
-      if (c.state === 'queuing' && c.root.position.distanceTo(c.targetPos) > 0.25) {
+      if (c.state === 'queuing' && c.rig.root.position.distanceTo(c.targetPos) > 0.25) {
         c.state = 'to_queue';
       }
     });
@@ -1085,17 +1057,23 @@ export class AISystem {
     productId: CounterProductId
   ) {
     front.cupsReceived++;
+    front.waitTimer = 0;
+    if (front.state === 'angry_calling') {
+      front.state = 'queuing';
+      front.rig.phoneMesh.visible = false;
+      front.rig.rightArm.rotation.x = 0;
+    }
 
-    front.root.remove(front.heldItem);
+    front.rig.root.remove(front.heldItem);
     front.heldItem = this.createProductProp(productId);
     front.heldItem.position.set(0.32, 1.08, 0.35);
     front.heldItem.visible = true;
-    front.root.add(front.heldItem);
+    front.rig.root.add(front.heldItem);
 
     const remaining = front.cupsNeeded - front.cupsReceived;
     const payout = front.isVip ? Math.round(basePrice * 2.5) : basePrice;
     const cashPos = counter === 'z1' ? Z1_CASH_DROP.clone() : Z2_CASH_DROP.clone();
-    const targetPos = front.root.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+    const targetPos = front.rig.root.position.clone().add(new THREE.Vector3(0, 1.2, 0));
 
     if (remaining > 0) {
       front.bubbleMesh.material = this.getBubbleMaterial(
@@ -1109,7 +1087,7 @@ export class AISystem {
         front.assignedTable = freeTable;
         front.state = 'to_table';
         front.targetPos.copy(freeTable.seatPos);
-        front.bubbleMesh.material = this.getBubbleMaterial('10/10 Brew!', '#DCFCE7', '#166534');
+        front.bubbleMesh.material = this.getBubbleMaterial('10/10 G Tie!', '#DCFCE7', '#166534');
       } else {
         front.state = 'leaving';
         front.targetPos.set(Math.random() > 0.5 ? 19 : -19, 0, 9.2);
@@ -1197,21 +1175,21 @@ export class AISystem {
     return false;
   }
 
-  // ==================== HIREABLE SHOP AI SERVERS ====================
+  // ==================== HIREABLE SHOP AI SERVERS (2X DOUBLE COST) ====================
 
   public getServerCost() {
-    return 180 + this.servers.length * 260;
+    return 360 + this.servers.length * 520;
   }
 
   public getCleanerCost() {
-    return 140 + this.cleaners.length * 220;
+    return 280 + this.cleaners.length * 440;
   }
 
   public hireServer(): boolean {
     if (this.servers.length >= ROLE_ORDER.length) return false;
 
     const role = ROLE_ORDER[this.servers.length];
-    const { root, leftLeg, rightLeg } = this.buildServerUniformHumanoid(ROLE_TAG[role], false);
+    const rig = this.buildStaffRig(ROLE_TAG[role], 'worker');
 
     const cafeOpen = Boolean(this.city.entities.get('z2_cafe_shell')?.unlocked);
     const assignedCounter: CounterZone = role === 'cashier_z2' && cafeOpen ? 'z2' : 'z1';
@@ -1228,22 +1206,20 @@ export class AISystem {
         ? new THREE.Vector3(-5.5 + depositOffsetX, 0, -11.3)
         : new THREE.Vector3(depositOffsetX, 0, 4.65);
 
-    root.position.set(-2.5 + this.servers.length * 1.4, 0, 3.6);
+    rig.root.position.set(-2.5 + this.servers.length * 1.4, 0, 3.6);
 
     const stackAnchor = new THREE.Group();
     stackAnchor.position.set(0, 1.05, 0.55);
-    root.add(stackAnchor);
+    rig.root.add(stackAnchor);
 
     const isDealer = role === 'cashier_z1' || (role === 'cashier_z2' && cafeOpen);
 
-    this.city.scene.add(root);
+    this.city.scene.add(rig.root);
     this.servers.push({
       id: this.nextId++,
       role,
       assignedCounter,
-      root,
-      leftLeg,
-      rightLeg,
+      rig,
       stackAnchor,
       carried: [],
       state: isDealer ? 'to_post' : 'to_fetch',
@@ -1265,24 +1241,18 @@ export class AISystem {
 
   public hireCleaner(): boolean {
     if (this.cleaners.length >= 3) return false;
-    const { root, leftLeg, rightLeg } = this.buildLowPolyHumanoid(0x0d9488, 0x0f172a, false, {
-      text: 'CLEANER',
-      bg: '#F59E0B',
-      fg: '#0F172A',
-    });
-    root.position.set(-5.8 + this.cleaners.length * 1.1, 0, 3.8);
+    const rig = this.buildStaffRig('G TIE CLEANER', 'cleaner');
+    rig.root.position.set(-5.8 + this.cleaners.length * 1.1, 0, 3.8);
 
     const heldTrash = this.createTrashCupProp();
     heldTrash.position.set(0, 1.05, 0.55);
     heldTrash.visible = false;
-    root.add(heldTrash);
+    rig.root.add(heldTrash);
 
-    this.city.scene.add(root);
+    this.city.scene.add(rig.root);
     this.cleaners.push({
       id: this.nextId++,
-      root,
-      leftLeg,
-      rightLeg,
+      rig,
       heldTrash,
       state: 'idle',
       targetTable: null,
@@ -1290,7 +1260,7 @@ export class AISystem {
       speed: 4.9,
     });
 
-    this.callbacks.onBanner(`HIRED AI CLEANER #${this.cleaners.length}!`);
+    this.callbacks.onBanner(`HIRED G TIE CLEANER #${this.cleaners.length}!`);
     this.emitStaffHud();
     return true;
   }
@@ -1301,6 +1271,8 @@ export class AISystem {
     let spawnedAny = false;
 
     for (const role of AREA_STAFF_ROLES) {
+      // Skip roles managed exclusively by InteractiveBusinessEngine or DefenseWarSystem
+      if (role.interactiveBusinessId || role.defenseRole) continue;
       if (!this.city.entities.get(role.entityId)?.unlocked) continue;
       const count = this.hiredAreaStaff[role.id] ?? 0;
       if (count <= 0) continue;
@@ -1316,14 +1288,12 @@ export class AISystem {
         let facingY = 0;
 
         if (role.isAccountant && i < HQ_INDOOR_DESKS.length) {
-          // Sit visibly right inside Brew HQ's open-roof office desks facing monitors
           ax = HQ_INDOOR_DESKS[i][0];
           az = HQ_INDOOR_DESKS[i][1];
           bx = ax;
           bz = az;
           facingY = Math.PI;
         } else if (i > 0) {
-          // Offset extra workers cleanly so multiple workers never overlap
           const offset = (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * 1.35;
           if (Math.abs(ax - bx) > Math.abs(az - bz)) {
             az += offset;
@@ -1334,21 +1304,19 @@ export class AISystem {
           }
         }
 
-        const { root, leftLeg, rightLeg } = this.buildServerUniformHumanoid(role.tag, Boolean(role.isManager));
-        root.position.set(ax, 0, az);
-        root.rotation.y = facingY;
+        const rig = this.buildStaffRig(role.tag, role.isManager ? 'manager' : 'worker');
+        rig.root.position.set(ax, 0, az);
+        rig.root.rotation.y = facingY;
 
         const carriedProp = this.createDeliveryBoxProp(role.boxColor);
         carriedProp.position.set(0, 1.02, 0.56);
         carriedProp.visible = !role.stationary;
-        root.add(carriedProp);
+        rig.root.add(carriedProp);
 
-        this.city.scene.add(root);
+        this.city.scene.add(rig.root);
         this.areaWorkers.push({
           key,
-          root,
-          leftLeg,
-          rightLeg,
+          rig,
           carriedProp,
           pointA: new THREE.Vector3(ax, 0, az),
           pointB: new THREE.Vector3(bx, 0, bz),
@@ -1437,11 +1405,12 @@ export class AISystem {
   public update(dt: number) {
     const step = Math.min(dt, 0.05);
 
+    // Higher Customer Density!
     this.spawnTimer -= step;
     if (this.spawnTimer <= 0) {
       const cafeOpen = Boolean(this.city.entities.get('z2_cafe_shell')?.unlocked);
-      this.spawnTimer = cafeOpen ? 2.4 : 3.4;
-      if (this.customers.length < (cafeOpen ? 14 : 8)) {
+      this.spawnTimer = cafeOpen ? 1.6 : 2.3;
+      if (this.customers.length < (cafeOpen ? 22 : 12)) {
         this.spawnCustomer();
       }
     }
@@ -1471,54 +1440,94 @@ export class AISystem {
   }
 
   private moveToward(
-    root: THREE.Group,
-    leftLeg: THREE.Mesh,
-    rightLeg: THREE.Mesh,
+    rig: HumanoidRig,
     target: THREE.Vector3,
     speed: number,
     dt: number,
     walkCycle: number
   ): { arrived: boolean; walkCycle: number } {
-    const dx = target.x - root.position.x;
-    const dz = target.z - root.position.z;
+    const dx = target.x - rig.root.position.x;
+    const dz = target.z - rig.root.position.z;
     const dist = Math.hypot(dx, dz);
 
     if (dist < 0.24) {
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, dt * 10);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, dt * 10);
+      rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, 0, dt * 10);
+      rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, 0, dt * 10);
+      rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0, dt * 10);
+      rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 0, dt * 10);
       return { arrived: true, walkCycle };
     }
 
     const move = Math.min(dist, speed * dt);
-    root.position.x += (dx / dist) * move;
-    root.position.z += (dz / dist) * move;
-    root.rotation.y = Math.atan2(dx, dz);
+    rig.root.position.x += (dx / dist) * move;
+    rig.root.position.z += (dz / dist) * move;
+    rig.root.rotation.y = Math.atan2(dx, dz);
 
     const nextCycle = walkCycle + dt * speed * 2.1;
     const swing = Math.sin(nextCycle) * 0.56;
-    leftLeg.rotation.x = swing;
-    rightLeg.rotation.x = -swing;
+    rig.leftLeg.rotation.x = swing;
+    rig.rightLeg.rotation.x = -swing;
+    rig.leftArm.rotation.x = -swing * 0.55;
+    rig.rightArm.rotation.x = swing * 0.55;
     return { arrived: false, walkCycle: nextCycle };
   }
 
   private updateCustomers(dt: number) {
+    const activeAngryCount = this.customers.filter((x) => x.state === 'angry_calling').length;
+
     for (let i = this.customers.length - 1; i >= 0; i--) {
       const c = this.customers[i];
 
       if (c.state === 'to_queue') {
-        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        const res = this.moveToward(c.rig, c.targetPos, c.speed, dt, c.walkCycle);
         c.walkCycle = res.walkCycle;
         if (res.arrived) {
           c.state = 'queuing';
-          c.root.rotation.y = Math.PI;
+          c.rig.root.rotation.y = Math.PI;
+        }
+      } else if (c.state === 'queuing') {
+        // Count impatience if front customer gets no service!
+        if (c.queueIndex === 0 && !c.settledOnce) {
+          c.waitTimer += dt;
+          if (c.waitTimer >= 18.0 && activeAngryCount < 2) {
+            c.state = 'angry_calling';
+            c.angryTimer = 22.0;
+            c.rig.phoneMesh.visible = true;
+            c.rig.rightArm.rotation.x = -2.35; // Hold phone up to ear!
+            c.bubbleMesh.material = this.getBubbleMaterial(
+              `CALL! $${c.settleCost}`,
+              '#DC2626',
+              '#FEF08A'
+            );
+            this.callbacks.onBanner(
+              `ANGRY CUSTOMER CALLING! PAY $${c.settleCost} TO SETTLE OR SERVE NOW!`
+            );
+            this.emitStaffHud();
+          }
+        }
+      } else if (c.state === 'angry_calling') {
+        c.rig.rightArm.rotation.x = -2.35 + Math.sin(performance.now() * 0.015) * 0.12;
+        c.angryTimer -= dt;
+        if (c.angryTimer <= 0) {
+          c.rig.phoneMesh.visible = false;
+          c.rig.rightArm.rotation.x = 0;
+          c.state = 'leaving';
+          c.targetPos.set(Math.random() > 0.5 ? 20 : -20, 0, 9.2);
+          c.bubbleMesh.material = this.getBubbleMaterial('BAD REVIEW!', '#7F1D1D', '#FFFFFF');
+          this.reflowQueue(c.counter);
+          this.callbacks.onAngryTimeout?.(
+            Math.max(10, Math.round(c.settleCost * 0.6)),
+            c.counter === 'z2' ? 'G Tie Corner Cafe' : 'G Tie Tea Cart'
+          );
+          this.emitStaffHud();
         }
       } else if (c.state === 'to_table') {
-        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        const res = this.moveToward(c.rig, c.targetPos, c.speed, dt, c.walkCycle);
         c.walkCycle = res.walkCycle;
         if (res.arrived) {
           c.state = 'drinking';
-          c.drinkTimer = 6.0;
-          c.root.rotation.y = Math.PI;
+          c.drinkTimer = 5.5;
+          c.rig.root.rotation.y = Math.PI;
           c.bubbleMesh.visible = false;
         }
       } else if (c.state === 'drinking') {
@@ -1534,10 +1543,10 @@ export class AISystem {
           c.targetPos.set(Math.random() > 0.5 ? 20 : -20, 0, 9.2);
         }
       } else if (c.state === 'leaving') {
-        const res = this.moveToward(c.root, c.leftLeg, c.rightLeg, c.targetPos, c.speed, dt, c.walkCycle);
+        const res = this.moveToward(c.rig, c.targetPos, c.speed, dt, c.walkCycle);
         c.walkCycle = res.walkCycle;
         if (res.arrived) {
-          this.city.scene.remove(c.root);
+          this.city.scene.remove(c.rig.root);
           this.customers.splice(i, 1);
           this.emitStaffHud();
         }
@@ -1556,25 +1565,27 @@ export class AISystem {
       }
 
       const isDealer = s.role === 'cashier_z1' || (s.role === 'cashier_z2' && cafeOpen);
-      const hasWaiting = this.customers.some((c) => c.counter === s.assignedCounter && c.state === 'queuing');
+      const hasWaiting = this.customers.some(
+        (c) => c.counter === s.assignedCounter && (c.state === 'queuing' || c.state === 'angry_calling')
+      );
       const counterStock = this.getCounterStockCount(s.assignedCounter);
 
       if (isDealer) {
         if (s.state === 'to_post') {
-          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.postPos, s.speed, dt, s.walkCycle);
+          const res = this.moveToward(s.rig, s.postPos, s.speed, dt, s.walkCycle);
           s.walkCycle = res.walkCycle;
           if (res.arrived) {
             s.state = 'at_post';
-            s.root.rotation.y = 0;
+            s.rig.root.rotation.y = 0;
             s.timer = 0;
             s.emptyWaitTimer = 0;
           }
         } else if (s.state === 'at_post') {
-          s.root.rotation.y = 0;
+          s.rig.root.rotation.y = 0;
           if (counterStock > 0 && hasWaiting) {
             s.emptyWaitTimer = 0;
             s.timer += dt;
-            if (s.timer >= 0.44) {
+            if (s.timer >= 0.42) {
               s.timer = 0;
               const served = this.serveFromCounterStock(s.assignedCounter);
               if (served) this.callbacks.onSpawnCash(served.cashPos, served.payout);
@@ -1585,7 +1596,7 @@ export class AISystem {
                 r.id !== s.id &&
                 r.state === 'to_deposit' &&
                 r.assignedCounter === s.assignedCounter &&
-                r.root.position.distanceTo(s.postPos) < 3.5
+                r.rig.root.position.distanceTo(s.postPos) < 3.5
             );
             if (!runnerAlmostHere) {
               s.emptyWaitTimer += dt;
@@ -1599,7 +1610,7 @@ export class AISystem {
             }
           }
         } else if (s.state === 'to_fetch') {
-          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.fetchPos, s.speed, dt, s.walkCycle);
+          const res = this.moveToward(s.rig, s.fetchPos, s.speed, dt, s.walkCycle);
           s.walkCycle = res.walkCycle;
           if (res.arrived) {
             s.state = 'fetching';
@@ -1619,7 +1630,7 @@ export class AISystem {
             }
           }
         } else if (s.state === 'to_deposit') {
-          const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.postPos, s.speed, dt, s.walkCycle);
+          const res = this.moveToward(s.rig, s.postPos, s.speed, dt, s.walkCycle);
           s.walkCycle = res.walkCycle;
           if (res.arrived) {
             s.state = 'depositing';
@@ -1653,12 +1664,12 @@ export class AISystem {
           return;
         }
         const coverSpot = s.assignedCounter === 'z2' ? new THREE.Vector3(-5.5, 0, -11.3) : new THREE.Vector3(0, 0, 4.65);
-        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, coverSpot, s.speed, dt, s.walkCycle);
+        const res = this.moveToward(s.rig, coverSpot, s.speed, dt, s.walkCycle);
         s.walkCycle = res.walkCycle;
         if (res.arrived) {
-          s.root.rotation.y = 0;
+          s.rig.root.rotation.y = 0;
           s.timer += dt;
-          if (s.timer >= 0.48) {
+          if (s.timer >= 0.46) {
             s.timer = 0;
             const served = this.serveFromCounterStock(s.assignedCounter);
             if (served) this.callbacks.onSpawnCash(served.cashPos, served.payout);
@@ -1681,11 +1692,11 @@ export class AISystem {
 
       if (s.state === 'to_fetch') {
         if (!this.hasCounterSpace(s.assignedCounter, s.fetchProduct) && s.carried.length === 0) {
-          s.leftLeg.rotation.x = THREE.MathUtils.lerp(s.leftLeg.rotation.x, 0, dt * 8);
-          s.rightLeg.rotation.x = THREE.MathUtils.lerp(s.rightLeg.rotation.x, 0, dt * 8);
+          s.rig.leftLeg.rotation.x = THREE.MathUtils.lerp(s.rig.leftLeg.rotation.x, 0, dt * 8);
+          s.rig.rightLeg.rotation.x = THREE.MathUtils.lerp(s.rig.rightLeg.rotation.x, 0, dt * 8);
           return;
         }
-        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.fetchPos, s.speed, dt, s.walkCycle);
+        const res = this.moveToward(s.rig, s.fetchPos, s.speed, dt, s.walkCycle);
         s.walkCycle = res.walkCycle;
         if (res.arrived) {
           s.state = 'fetching';
@@ -1693,7 +1704,7 @@ export class AISystem {
         }
       } else if (s.state === 'fetching') {
         s.timer += dt;
-        if (s.timer >= 0.5) {
+        if (s.timer >= 0.48) {
           s.timer = 0;
           const prop = this.createProductProp(s.fetchProduct);
           prop.position.y = s.carried.length * PRODUCT_STACK_HEIGHT[s.fetchProduct];
@@ -1707,7 +1718,7 @@ export class AISystem {
           }
         }
       } else if (s.state === 'to_deposit') {
-        const res = this.moveToward(s.root, s.leftLeg, s.rightLeg, s.depositPos, s.speed, dt, s.walkCycle);
+        const res = this.moveToward(s.rig, s.depositPos, s.speed, dt, s.walkCycle);
         s.walkCycle = res.walkCycle;
         if (res.arrived) {
           s.state = 'depositing';
@@ -1745,19 +1756,19 @@ export class AISystem {
   private updateAreaWorkers(dt: number) {
     this.areaWorkers.forEach((w) => {
       if (w.stationary) {
-        w.root.rotation.y = w.facingY + Math.sin(performance.now() * 0.0025) * 0.22;
+        w.rig.root.rotation.y = w.facingY + Math.sin(performance.now() * 0.0025) * 0.22;
         return;
       }
 
       if (w.pauseTimer > 0) {
         w.pauseTimer -= dt;
-        w.leftLeg.rotation.x = THREE.MathUtils.lerp(w.leftLeg.rotation.x, 0, dt * 8);
-        w.rightLeg.rotation.x = THREE.MathUtils.lerp(w.rightLeg.rotation.x, 0, dt * 8);
+        w.rig.leftLeg.rotation.x = THREE.MathUtils.lerp(w.rig.leftLeg.rotation.x, 0, dt * 8);
+        w.rig.rightLeg.rotation.x = THREE.MathUtils.lerp(w.rig.rightLeg.rotation.x, 0, dt * 8);
         return;
       }
 
       const target = w.goingToB ? w.pointB : w.pointA;
-      const res = this.moveToward(w.root, w.leftLeg, w.rightLeg, target, w.speed, dt, w.walkCycle);
+      const res = this.moveToward(w.rig, target, w.speed, dt, w.walkCycle);
       w.walkCycle = res.walkCycle;
       if (res.arrived) {
         w.goingToB = !w.goingToB;
@@ -1778,7 +1789,7 @@ export class AISystem {
           cl.targetTable = dirty;
           cl.state = 'to_table';
         } else {
-          const res = this.moveToward(cl.root, cl.leftLeg, cl.rightLeg, restPos, cl.speed * 0.75, dt, cl.walkCycle);
+          const res = this.moveToward(cl.rig, restPos, cl.speed * 0.75, dt, cl.walkCycle);
           cl.walkCycle = res.walkCycle;
         }
       } else if (cl.state === 'to_table') {
@@ -1787,15 +1798,7 @@ export class AISystem {
           cl.state = 'idle';
           return;
         }
-        const res = this.moveToward(
-          cl.root,
-          cl.leftLeg,
-          cl.rightLeg,
-          cl.targetTable.seatPos,
-          cl.speed,
-          dt,
-          cl.walkCycle
-        );
+        const res = this.moveToward(cl.rig, cl.targetTable.seatPos, cl.speed, dt, cl.walkCycle);
         cl.walkCycle = res.walkCycle;
         if (res.arrived) {
           this.clearTableDirty(cl.targetTable, false);
@@ -1805,7 +1808,7 @@ export class AISystem {
         }
       } else if (cl.state === 'to_bin') {
         const binStand = new THREE.Vector3(TRASH_BIN_POS.x + 1.1, 0, TRASH_BIN_POS.z + 1.0);
-        const res = this.moveToward(cl.root, cl.leftLeg, cl.rightLeg, binStand, cl.speed, dt, cl.walkCycle);
+        const res = this.moveToward(cl.rig, binStand, cl.speed, dt, cl.walkCycle);
         cl.walkCycle = res.walkCycle;
         if (res.arrived) {
           cl.heldTrash.visible = false;
@@ -1833,19 +1836,19 @@ export class AISystem {
   public getMiniMapActors(): MiniMapActor[] {
     const out: MiniMapActor[] = [];
     this.customers.forEach((c) => {
-      out.push({ x: c.root.position.x, z: c.root.position.z, kind: c.isVip ? 'vip' : 'customer' });
+      out.push({ x: c.rig.root.position.x, z: c.rig.root.position.z, kind: c.isVip ? 'vip' : 'customer' });
     });
     this.venueVisitors.forEach((v) => {
-      out.push({ x: v.root.position.x, z: v.root.position.z, kind: 'public' });
+      out.push({ x: v.rig.root.position.x, z: v.rig.root.position.z, kind: 'public' });
     });
     this.servers.forEach((s) => {
-      out.push({ x: s.root.position.x, z: s.root.position.z, kind: 'server' });
+      out.push({ x: s.rig.root.position.x, z: s.rig.root.position.z, kind: 'server' });
     });
     this.areaWorkers.forEach((w) => {
-      out.push({ x: w.root.position.x, z: w.root.position.z, kind: 'server' });
+      out.push({ x: w.rig.root.position.x, z: w.rig.root.position.z, kind: 'server' });
     });
     this.cleaners.forEach((cl) => {
-      out.push({ x: cl.root.position.x, z: cl.root.position.z, kind: 'cleaner' });
+      out.push({ x: cl.rig.root.position.x, z: cl.rig.root.position.z, kind: 'cleaner' });
     });
     return out;
   }
@@ -1860,7 +1863,7 @@ export class AISystem {
       cleanerCost: this.getCleanerCost(),
       hrDeskUnlocked: Boolean(this.city.entities.get('z2_hr_desk')?.unlocked),
       dirtyTables: this.tableSlots.filter((t) => t.dirty).length,
-      waitingCustomers: this.customers.filter((c) => c.state === 'queuing').length,
+      waitingCustomers: this.customers.filter((c) => c.state === 'queuing' || c.state === 'angry_calling').length,
       z1CounterStock: this.getCounterStockCount('z1'),
       z2CounterStock: this.getCounterStockCount('z2'),
       maxLaneStack: this.maxStackPerProduct,
@@ -1878,22 +1881,22 @@ export class AISystem {
   }
 
   public reset() {
-    this.customers.forEach((c) => this.city.scene.remove(c.root));
+    this.customers.forEach((c) => this.city.scene.remove(c.rig.root));
     this.customers.length = 0;
 
-    this.servers.forEach((s) => this.city.scene.remove(s.root));
+    this.servers.forEach((s) => this.city.scene.remove(s.rig.root));
     this.servers.length = 0;
 
-    this.areaWorkers.forEach((w) => this.city.scene.remove(w.root));
+    this.areaWorkers.forEach((w) => this.city.scene.remove(w.rig.root));
     this.areaWorkers.length = 0;
 
-    this.venueVisitors.forEach((v) => this.city.scene.remove(v.root));
+    this.venueVisitors.forEach((v) => this.city.scene.remove(v.rig.root));
     this.venueVisitors.length = 0;
 
     this.driveThruCars.forEach((car) => this.city.scene.remove(car.root));
     this.driveThruCars.length = 0;
 
-    this.busCommuters.forEach((c) => this.city.scene.remove(c.root));
+    this.busCommuters.forEach((c) => this.city.scene.remove(c.rig.root));
     this.busCommuters.length = 0;
 
     if (this.downtownBus) {
@@ -1907,7 +1910,7 @@ export class AISystem {
       this.southBusState = 'cooldown';
     }
 
-    this.cleaners.forEach((cl) => this.city.scene.remove(cl.root));
+    this.cleaners.forEach((cl) => this.city.scene.remove(cl.rig.root));
     this.cleaners.length = 0;
 
     (['z1', 'z2'] as CounterZone[]).forEach((z) => {
@@ -1926,7 +1929,7 @@ export class AISystem {
     });
 
     this.customerSpawnCount = 0;
-    this.spawnTimer = 1.0;
+    this.spawnTimer = 0.8;
     this.lastHudHash = '';
     this.emitStaffHud();
   }
