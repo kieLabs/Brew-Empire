@@ -24,12 +24,12 @@ export interface BusinessStationSpec {
   name: string;
   price: number;
   stackHeight: number;
-  pickupPos: [number, number]; // World [x, z] where player/runner stands to pick up
-  lanePos: [number, number];   // World [x, z] on the display counter where items stack vertically
+  pickupPos: [number, number];
+  lanePos: [number, number];
 }
 
 export interface BusinessRestSpot {
-  seatPos: [number, number]; // World [x, z] where served guest sits/lies down
+  seatPos: [number, number];
   tipAmount: number;
 }
 
@@ -40,11 +40,11 @@ export interface InteractiveBusinessSpec {
   zone: 2 | 3 | 4;
   entityPos: [number, number, number];
   size: [number, number, number];
-  counterStandPos: [number, number]; // World [x, z] behind counter (player/cashier)
+  counterStandPos: [number, number];
   counterHeightY: number;
-  queueAnchor: [number, number];     // World [x, z] in front of counter for customers
-  spawnEntry: [number, number];      // World [x, z] road/sidewalk spawn entry
-  cashDropPos: [number, number];     // World [x, z] green cash pad
+  queueAnchor: [number, number];
+  spawnEntry: [number, number];
+  cashDropPos: [number, number];
   cashierStaffId: string;
   runnerStaffId: string;
   hrStaffId: string;
@@ -85,70 +85,70 @@ export interface NewBusinessStaffConfig {
   interactiveRole: 'cashier' | 'runner' | 'hr';
 }
 
-// 4 New Open-Roof Interactive Businesses on Southside & Outer Plazas (Zero Overlap)
+// 4 Open-Roof Interactive Businesses — 2x Double Rate Harder Progression + G Tie Branding
 export const FOUR_BUSINESS_ENTITIES: NewBusinessEntityConfig[] = [
   {
     id: 'biz_timber_furniture',
     zone: 2,
-    label: 'Timber & Furniture Mart',
+    label: 'G Tie Timber & Furniture',
     prefab: 'timber_furniture',
-    cost: 4500,
+    cost: 9000,
     position: [-66, 0, 35],
     size: [24, 4.8, 22],
     padOffset: [0, 13.2],
     passiveIncomePerSec: 18,
-    signText: 'TIMBER & FURNITURE',
+    signText: 'G TIE TIMBER & FURNITURE',
   },
   {
     id: 'biz_restaurant_lodge',
     zone: 3,
-    label: 'Grand Restaurant & Lodge',
+    label: 'G Tie Restaurant & Lodge',
     prefab: 'restaurant_lodge',
-    cost: 11000,
+    cost: 22000,
     position: [66, 0, 35],
     size: [24, 4.8, 22],
     padOffset: [0, 13.2],
     passiveIncomePerSec: 45,
-    signText: 'RESTAURANT & LODGE',
+    signText: 'G TIE RESTAURANT & LODGE',
   },
   {
     id: 'biz_city_hospital',
     zone: 4,
-    label: 'City General Hospital',
+    label: 'G Tie City Hospital',
     prefab: 'city_hospital',
-    cost: 45000,
+    cost: 90000,
     position: [-26, 0, 72],
     size: [28, 5.2, 22],
     padOffset: [0, 13.2],
     passiveIncomePerSec: 160,
-    signText: 'CITY HOSPITAL',
+    signText: 'G TIE CITY HOSPITAL',
   },
   {
     id: 'biz_mega_mall',
     zone: 4,
-    label: 'Multi-Shop Mega Mall',
+    label: 'G Tie Multi-Shop Mall',
     prefab: 'mega_mall',
-    cost: 85000,
+    cost: 170000,
     position: [26, 0, 72],
     size: [32, 5.5, 22],
     padOffset: [0, 13.2],
     passiveIncomePerSec: 290,
-    signText: 'MULTI-SHOP MALL',
+    signText: 'G TIE MULTI-SHOP MALL',
   },
 ];
 
-// Dedicated Cashier (Dealer), Stock Runner & Branch HR Manager for each of the 4 businesses
+// Dedicated Cashier, Runner & HR Manager for each business (2x Harder Cost)
 export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
   // ---- 1. TIMBER & FURNITURE ----
   {
     id: 'staff_biz_timber_cashier',
     zone: 2,
     entityId: 'biz_timber_furniture',
-    areaName: 'Timber & Furniture Mart',
+    areaName: 'G Tie Timber & Furniture',
     roleTitle: 'Showroom Cashier',
     description: 'Sells Wood, Chairs & Tables at counter; self-fetches if empty',
     tag: 'WOOD CASHIER',
-    cost: 1400,
+    cost: 2800,
     maxCount: 1,
     incomePerSec: 10,
     pointA: [-68.0, 35.4],
@@ -161,11 +161,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_timber_runner',
     zone: 2,
     entityId: 'biz_timber_furniture',
-    areaName: 'Timber & Furniture Mart',
+    areaName: 'G Tie Timber & Furniture',
     roleTitle: 'Carpenter Stock Runner',
     description: 'Stacks Timber Logs, Chairs & Tables + covers counter if Cashier is away',
     tag: 'WOOD RUNNER',
-    cost: 1800,
+    cost: 3600,
     maxCount: 2,
     incomePerSec: 12,
     pointA: [-74.0, 30.2],
@@ -178,11 +178,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_timber_hr',
     zone: 2,
     entityId: 'biz_timber_furniture',
-    areaName: 'Timber & Furniture Mart',
+    areaName: 'G Tie Timber & Furniture',
     roleTitle: 'Timber Branch HR Manager',
     description: 'Supervises workshop & lifts Timber sales speed by +35%',
     tag: 'TIMBER HR',
-    cost: 3600,
+    cost: 7200,
     maxCount: 1,
     incomePerSec: 24,
     pointA: [-58.5, 31.0],
@@ -199,11 +199,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_lodge_cashier',
     zone: 3,
     entityId: 'biz_restaurant_lodge',
-    areaName: 'Grand Restaurant & Lodge',
+    areaName: 'G Tie Restaurant & Lodge',
     roleTitle: 'Reception & Food Cashier',
     description: 'Serves Meals, Drinks & Lodge Keys; self-restocks if counter is empty',
     tag: 'LODGE DEALER',
-    cost: 3400,
+    cost: 6800,
     maxCount: 1,
     incomePerSec: 26,
     pointA: [62.0, 35.4],
@@ -216,11 +216,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_lodge_runner',
     zone: 3,
     entityId: 'biz_restaurant_lodge',
-    areaName: 'Grand Restaurant & Lodge',
+    areaName: 'G Tie Restaurant & Lodge',
     roleTitle: 'Kitchen & Room Runner',
     description: 'Carries Hot Meals, Drinks & Lodge Packs onto the counter',
     tag: 'LODGE RUNNER',
-    cost: 4200,
+    cost: 8400,
     maxCount: 2,
     incomePerSec: 32,
     pointA: [57.5, 30.2],
@@ -233,11 +233,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_lodge_hr',
     zone: 3,
     entityId: 'biz_restaurant_lodge',
-    areaName: 'Grand Restaurant & Lodge',
+    areaName: 'G Tie Restaurant & Lodge',
     roleTitle: 'Hotel & Lodge Manager',
     description: 'Manages restaurant & guest rooms (+35% service & room tips)',
     tag: 'LODGE HR',
-    cost: 8500,
+    cost: 17000,
     maxCount: 1,
     incomePerSec: 60,
     pointA: [69.5, 31.0],
@@ -254,11 +254,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_hosp_cashier',
     zone: 4,
     entityId: 'biz_city_hospital',
-    areaName: 'City General Hospital',
+    areaName: 'G Tie City Hospital',
     roleTitle: 'Head Reception Nurse',
     description: 'Dispenses Medicine, Tonics & Care Kits to queued patients',
     tag: 'HEAD NURSE',
-    cost: 12000,
+    cost: 24000,
     maxCount: 1,
     incomePerSec: 85,
     pointA: [-31.0, 72.4],
@@ -271,11 +271,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_hosp_runner',
     zone: 4,
     entityId: 'biz_city_hospital',
-    areaName: 'City General Hospital',
+    areaName: 'G Tie City Hospital',
     roleTitle: 'Pharmacy Stock Nurse',
     description: 'Refills Medicine, Tonics & Scan Kits + covers desk if needed',
     tag: 'MED RUNNER',
-    cost: 15000,
+    cost: 30000,
     maxCount: 2,
     incomePerSec: 110,
     pointA: [-36.0, 67.2],
@@ -288,11 +288,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_hosp_hr',
     zone: 4,
     entityId: 'biz_city_hospital',
-    areaName: 'City General Hospital',
+    areaName: 'G Tie City Hospital',
     roleTitle: 'Hospital Chief Director',
     description: 'Oversees wards & boosts Hospital efficiency by +35%',
     tag: 'MED HR',
-    cost: 28000,
+    cost: 56000,
     maxCount: 1,
     incomePerSec: 185,
     pointA: [-21.0, 68.0],
@@ -309,11 +309,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_mall_cashier',
     zone: 4,
     entityId: 'biz_mega_mall',
-    areaName: 'Multi-Shop Mega Mall',
+    areaName: 'G Tie Multi-Shop Mall',
     roleTitle: 'Mega Mall Chief Cashier',
     description: 'Checks out Groceries, Clothes, Electronics & Toys at central desk',
     tag: 'MALL DEALER',
-    cost: 22000,
+    cost: 44000,
     maxCount: 1,
     incomePerSec: 165,
     pointA: [24.5, 72.4],
@@ -326,11 +326,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_mall_runner',
     zone: 4,
     entityId: 'biz_mega_mall',
-    areaName: 'Multi-Shop Mega Mall',
+    areaName: 'G Tie Multi-Shop Mall',
     roleTitle: 'Multi-Shop Stock Runner',
     description: 'Restocks all 4 Mall shops (Grocery, Fashion, Tech & Toys)',
     tag: 'MALL RUNNER',
-    cost: 26000,
+    cost: 52000,
     maxCount: 2,
     incomePerSec: 200,
     pointA: [14.5, 67.2],
@@ -343,11 +343,11 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
     id: 'staff_biz_mall_hr',
     zone: 4,
     entityId: 'biz_mega_mall',
-    areaName: 'Multi-Shop Mega Mall',
+    areaName: 'G Tie Multi-Shop Mall',
     roleTitle: 'Mall Operations Director',
     description: 'Manages all 4 internal shops & boosts Mall cash by +35%',
     tag: 'MALL HR',
-    cost: 48000,
+    cost: 96000,
     maxCount: 1,
     incomePerSec: 340,
     pointA: [36.5, 72.4],
@@ -360,11 +360,10 @@ export const FOUR_BUSINESS_STAFF: NewBusinessStaffConfig[] = [
   },
 ];
 
-// Full Interactive Gameplay Specs (Stations, Vertical Counter Lanes, Queues, Beds/Tables, Cash Pads)
 export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
   {
     id: 'biz_timber_furniture',
-    name: 'Timber & Furniture Mart',
+    name: 'G Tie Timber & Furniture',
     shortName: 'Timber',
     zone: 2,
     entityPos: [-66, 0, 35],
@@ -378,30 +377,9 @@ export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
     runnerStaffId: 'staff_biz_timber_runner',
     hrStaffId: 'staff_biz_timber_hr',
     stations: [
-      {
-        productId: 'wood_log',
-        name: 'Timber Logs',
-        price: 16,
-        stackHeight: 0.28,
-        pickupPos: [-74.0, 30.2],
-        lanePos: [-70.6, 37.2],
-      },
-      {
-        productId: 'wood_chair',
-        name: 'Oak Chair',
-        price: 32,
-        stackHeight: 0.36,
-        pickupPos: [-68.5, 30.2],
-        lanePos: [-68.0, 37.2],
-      },
-      {
-        productId: 'wood_table',
-        name: 'Wood Table',
-        price: 55,
-        stackHeight: 0.32,
-        pickupPos: [-63.0, 30.2],
-        lanePos: [-65.4, 37.2],
-      },
+      { productId: 'wood_log', name: 'Timber Logs', price: 16, stackHeight: 0.28, pickupPos: [-74.0, 30.2], lanePos: [-70.6, 37.2] },
+      { productId: 'wood_chair', name: 'Oak Chair', price: 32, stackHeight: 0.36, pickupPos: [-68.5, 30.2], lanePos: [-68.0, 37.2] },
+      { productId: 'wood_table', name: 'Wood Table', price: 55, stackHeight: 0.32, pickupPos: [-63.0, 30.2], lanePos: [-65.4, 37.2] },
     ],
     restSpots: [
       { seatPos: [-58.5, 34.0], tipAmount: 14 },
@@ -410,7 +388,7 @@ export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
   },
   {
     id: 'biz_restaurant_lodge',
-    name: 'Grand Restaurant & Lodge',
+    name: 'G Tie Restaurant & Lodge',
     shortName: 'Lodge',
     zone: 3,
     entityPos: [66, 0, 35],
@@ -424,41 +402,20 @@ export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
     runnerStaffId: 'staff_biz_lodge_runner',
     hrStaffId: 'staff_biz_lodge_hr',
     stations: [
-      {
-        productId: 'rest_thali',
-        name: 'Hot Meal',
-        price: 28,
-        stackHeight: 0.24,
-        pickupPos: [57.5, 30.2],
-        lanePos: [59.4, 37.2],
-      },
-      {
-        productId: 'rest_drink',
-        name: 'Fresh Drink',
-        price: 20,
-        stackHeight: 0.34,
-        pickupPos: [62.2, 30.2],
-        lanePos: [62.0, 37.2],
-      },
-      {
-        productId: 'lodge_key',
-        name: 'Lodge Room Pack',
-        price: 75,
-        stackHeight: 0.28,
-        pickupPos: [67.0, 30.2],
-        lanePos: [64.6, 37.2],
-      },
+      { productId: 'rest_thali', name: 'Hot Meal', price: 28, stackHeight: 0.24, pickupPos: [57.5, 30.2], lanePos: [59.4, 37.2] },
+      { productId: 'rest_drink', name: 'Fresh Drink', price: 20, stackHeight: 0.34, pickupPos: [62.2, 30.2], lanePos: [62.0, 37.2] },
+      { productId: 'lodge_key', name: 'Lodge Room Pack', price: 75, stackHeight: 0.28, pickupPos: [67.0, 30.2], lanePos: [64.6, 37.2] },
     ],
     restSpots: [
-      { seatPos: [57.5, 41.2], tipAmount: 20 }, // Restaurant Dining Table
-      { seatPos: [74.2, 28.5], tipAmount: 42 }, // Lodge Room #1
-      { seatPos: [74.2, 34.0], tipAmount: 42 }, // Lodge Room #2
-      { seatPos: [74.2, 39.5], tipAmount: 42 }, // Lodge Room #3
+      { seatPos: [57.5, 41.2], tipAmount: 20 },
+      { seatPos: [74.2, 28.5], tipAmount: 42 },
+      { seatPos: [74.2, 34.0], tipAmount: 42 },
+      { seatPos: [74.2, 39.5], tipAmount: 42 },
     ],
   },
   {
     id: 'biz_city_hospital',
-    name: 'City General Hospital',
+    name: 'G Tie City Hospital',
     shortName: 'Hospital',
     zone: 4,
     entityPos: [-26, 0, 72],
@@ -472,40 +429,19 @@ export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
     runnerStaffId: 'staff_biz_hosp_runner',
     hrStaffId: 'staff_biz_hosp_hr',
     stations: [
-      {
-        productId: 'med_pack',
-        name: 'Medicine Box',
-        price: 65,
-        stackHeight: 0.28,
-        pickupPos: [-36.0, 67.2],
-        lanePos: [-33.6, 74.2],
-      },
-      {
-        productId: 'med_tonic',
-        name: 'Health Syrup',
-        price: 95,
-        stackHeight: 0.34,
-        pickupPos: [-31.0, 67.2],
-        lanePos: [-31.0, 74.2],
-      },
-      {
-        productId: 'med_kit',
-        name: 'Care Kit',
-        price: 160,
-        stackHeight: 0.3,
-        pickupPos: [-26.0, 67.2],
-        lanePos: [-28.4, 74.2],
-      },
+      { productId: 'med_pack', name: 'Medicine Box', price: 65, stackHeight: 0.28, pickupPos: [-36.0, 67.2], lanePos: [-33.6, 74.2] },
+      { productId: 'med_tonic', name: 'Health Syrup', price: 95, stackHeight: 0.34, pickupPos: [-31.0, 67.2], lanePos: [-31.0, 74.2] },
+      { productId: 'med_kit', name: 'Care Kit', price: 160, stackHeight: 0.3, pickupPos: [-26.0, 67.2], lanePos: [-28.4, 74.2] },
     ],
     restSpots: [
-      { seatPos: [-16.5, 65.5], tipAmount: 75 }, // Ward Bed #1
-      { seatPos: [-16.5, 71.0], tipAmount: 75 }, // Ward Bed #2
-      { seatPos: [-16.5, 76.5], tipAmount: 75 }, // Ward Bed #3
+      { seatPos: [-16.5, 65.5], tipAmount: 75 },
+      { seatPos: [-16.5, 71.0], tipAmount: 75 },
+      { seatPos: [-16.5, 76.5], tipAmount: 75 },
     ],
   },
   {
     id: 'biz_mega_mall',
-    name: 'Multi-Shop Mega Mall',
+    name: 'G Tie Multi-Shop Mall',
     shortName: 'Mega Mall',
     zone: 4,
     entityPos: [26, 0, 72],
@@ -519,38 +455,10 @@ export const INTERACTIVE_BUSINESSES: InteractiveBusinessSpec[] = [
     runnerStaffId: 'staff_biz_mall_runner',
     hrStaffId: 'staff_biz_mall_hr',
     stations: [
-      {
-        productId: 'mall_grocery',
-        name: 'Grocery Basket',
-        price: 80,
-        stackHeight: 0.3,
-        pickupPos: [14.5, 67.2],
-        lanePos: [20.6, 74.2],
-      },
-      {
-        productId: 'mall_clothes',
-        name: 'Fashion Box',
-        price: 140,
-        stackHeight: 0.28,
-        pickupPos: [21.8, 67.2],
-        lanePos: [23.2, 74.2],
-      },
-      {
-        productId: 'mall_tech',
-        name: 'Electronics',
-        price: 240,
-        stackHeight: 0.28,
-        pickupPos: [29.2, 67.2],
-        lanePos: [25.8, 74.2],
-      },
-      {
-        productId: 'mall_toys',
-        name: 'Toys & Gifts',
-        price: 110,
-        stackHeight: 0.3,
-        pickupPos: [36.5, 67.2],
-        lanePos: [28.4, 74.2],
-      },
+      { productId: 'mall_grocery', name: 'Grocery Basket', price: 80, stackHeight: 0.3, pickupPos: [14.5, 67.2], lanePos: [20.6, 74.2] },
+      { productId: 'mall_clothes', name: 'Fashion Box', price: 140, stackHeight: 0.28, pickupPos: [21.8, 67.2], lanePos: [23.2, 74.2] },
+      { productId: 'mall_tech', name: 'Electronics', price: 240, stackHeight: 0.28, pickupPos: [29.2, 67.2], lanePos: [25.8, 74.2] },
+      { productId: 'mall_toys', name: 'Toys & Gifts', price: 110, stackHeight: 0.3, pickupPos: [36.5, 67.2], lanePos: [28.4, 74.2] },
     ],
     restSpots: [
       { seatPos: [14.5, 77.5], tipAmount: 90 },
