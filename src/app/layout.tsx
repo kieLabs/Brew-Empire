@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Brew Empire — From Tea Cart to City King',
+  title: 'G Tie 3D – City Business & Empire War Tycoon | Gamerkie Present',
   description:
-    'Start with a street tea cart, serve customers, hire staff, expand your business, and buy the entire 3D city in Brew Empire.',
+    'Start from a street tea cart, build G Tie City with Timber, Lodge, Hospital & Mega Mall, defend against thieves, upgrade your army, and win $5 Billion.',
 };
 
 export const viewport: Viewport = {
